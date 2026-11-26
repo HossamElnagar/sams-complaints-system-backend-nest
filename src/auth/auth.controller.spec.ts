@@ -9,6 +9,7 @@ describe('AuthController', () => {
 
   const mockAuthService = {
     login: vi.fn(),
+    changePassword: vi.fn(),
   };
 
   beforeEach(async () => {
@@ -86,6 +87,22 @@ describe('AuthController', () => {
         email: 'ADMIN@ACADEMY.EDU',
         password: 'pass',
       });
+    });
+  });
+
+  describe('POST & PATCH /auth/change-password', () => {
+    it('should call authService.changePassword with req.user.userId and dto', async () => {
+      mockAuthService.changePassword.mockResolvedValue({ message: 'تم تغيير كلمة المرور بنجاح' });
+      const req = { user: { userId: '507f1f77bcf86cd799439011' } };
+      const dto = { currentPassword: 'OldPassword123!', newPassword: 'NewPassword456!' };
+
+      const resPost = await controller.changePassword(req, dto);
+      expect(authService.changePassword).toHaveBeenCalledWith('507f1f77bcf86cd799439011', dto);
+      expect(resPost.message).toBe('تم تغيير كلمة المرور بنجاح');
+
+      const resPatch = await controller.changePasswordPatch(req, dto);
+      expect(authService.changePassword).toHaveBeenCalledWith('507f1f77bcf86cd799439011', dto);
+      expect(resPatch.message).toBe('تم تغيير كلمة المرور بنجاح');
     });
   });
 });
