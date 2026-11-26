@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { JwtService } from '@nestjs/jwt';
 import { Model } from 'mongoose';
@@ -7,6 +7,7 @@ import * as bcrypt from 'bcrypt';
 import { Admin, AdminDocument } from '../admins/schemas/admin.schema.js';
 import { RevokedToken, RevokedTokenDocument } from './schemas/revoked-token.schema.js';
 import { LoginDto } from './dto/login.dto.js';
+import { ChangePasswordDto } from './dto/change-password.dto.js';
 
 @Injectable()
 export class AuthService {
@@ -97,5 +98,36 @@ export class AuthService {
   async isTokenRevoked(token: string): Promise<boolean> {
     const found = await this.revokedTokenModel.findOne({ token }).select('_id').exec();
     return !!found;
+  }
+
+  /**
+   * Authenticated staff member self-service password change.
+   */
+  async changePassword(userId: string, dto: ChangePasswordDto) {
+    const admin = await this.adminModel
+      .findById(userId)
+      .select('+passwordHash');
+
+    if (!admin || !admin.isActive) {
+      throw new UnauthorizedException('المستخدم غير موجود أو حسابه غير نشط');
+    }
+
+    const currentHash = admin.passwordHash || (admin as any).password;
+    const isCurrentValid = await this.comparePassword(dto.currentPassword, currentHash);
+
+    if (!isCurrentValid) {
+      throw new BadRequestException('كلمة المرور الحالية غير صحيحة');
+    }
+
+    if (dto.currentPassword === dto.newPassword) {
+      throw new BadRequestException('كلمة المرور الجديدة يجب أن تكون مختلفة عن كلمة المرور الحالية');
+    }
+
+    admin.passwordHash = await this.hashPassword(dto.newPassword);
+    await admin.save();
+
+    return {
+      message: 'تم تغيير كلمة المرور بنجاح',
+    };
   }
 }
