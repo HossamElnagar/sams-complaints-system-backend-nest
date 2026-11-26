@@ -11,6 +11,7 @@ import { DepartmentsModule } from './departments/departments.module.js';
 import { OutboxModule } from './outbox/outbox.module.js';
 import { AiModule } from './ai/ai.module.js';
 import { AnalyticsModule } from './analytics/analytics.module.js';
+import { AdminsModule } from './admins/admins.module.js';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { AnalyticsModule } from './analytics/analytics.module.js';
     AiModule,
     TicketsModule,
     AnalyticsModule,
+    AdminsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
