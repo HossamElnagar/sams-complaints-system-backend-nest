@@ -24,10 +24,12 @@ describe('DepartmentsService', () => {
     findById: vi.fn(),
   };
 
-  const MockableDeptModel = function (data: any) {
-    return { ...mockDept, ...data, save: vi.fn().mockResolvedValue({ ...mockDept, ...data }) };
-  };
-  Object.assign(MockableDeptModel, mockDeptModel);
+  const MockableDeptModel = Object.assign(
+    function (data: any) {
+      return { ...mockDept, ...data, save: vi.fn().mockResolvedValue({ ...mockDept, ...data }) };
+    },
+    mockDeptModel,
+  );
 
   beforeEach(async () => {
     vi.clearAllMocks();
