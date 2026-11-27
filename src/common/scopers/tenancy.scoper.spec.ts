@@ -45,8 +45,7 @@ describe('TenancyScoper', () => {
       branchId,
     };
     const scope = TenancyScoper.getTicketQueryScope(user);
-    expect(scope.$or).toBeDefined();
-    expect(scope.$or[0].branchId).toEqual(new Types.ObjectId(branchId));
+    expect(scope['routing.assignedBranchId']).toEqual(new Types.ObjectId(branchId));
   });
 
   it('DEPARTMENT_STAFF should be strictly scoped to assigned branch and department', () => {
@@ -58,9 +57,8 @@ describe('TenancyScoper', () => {
       departmentId,
     };
     const scope = TenancyScoper.getTicketQueryScope(user);
-    expect(scope.$or).toBeDefined();
-    expect(scope.$or[0].branchId).toEqual(new Types.ObjectId(branchId));
-    expect(scope.$or[0]['routing.assignedDepartmentId']).toEqual(new Types.ObjectId(departmentId));
+    expect(scope['routing.assignedBranchId']).toEqual(new Types.ObjectId(branchId));
+    expect(scope['routing.assignedDepartmentId']).toEqual(new Types.ObjectId(departmentId));
   });
 
   it('BRANCH_DEAN without branchId should throw ForbiddenException', () => {

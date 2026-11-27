@@ -317,8 +317,8 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
 
     const dispatched = await ticketsService.dispatch(ticket._id.toString(), dispatchDto as any, centralComplaintsHead);
     expect(dispatched.status).toBe(TicketStatus.InProgress);
-    expect(dispatched.routing.assignedBranchId.toString()).toBe(branchCairoId.toHexString());
-    expect(dispatched.routing.assignedDepartmentId.toString()).toBe(deptStudentAffairsId.toHexString());
+    expect(dispatched.routing?.assignedBranchId?.toString()).toBe(branchCairoId.toHexString());
+    expect(dispatched.routing?.assignedDepartmentId?.toString()).toBe(deptStudentAffairsId.toHexString());
     expect(dispatched.timeline.length).toBeGreaterThan(0);
     expect(dispatched.timeline[0].action).toBe('توجيه الشكوى للفرع المختص');
 
@@ -337,7 +337,7 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
 
     const escalated = await ticketsService.dispatch(sovereignTicket._id.toString(), escalateDto as any, centralComplaintsHead);
     expect(escalated.status).toBe(TicketStatus.InProgress);
-    expect(escalated.routing.isEscalatedToPresident).toBe(true);
+    expect(escalated.routing?.isEscalatedToPresident).toBe(true);
     expect(escalated.timeline.some((t: any) => t.action === 'تصعيد الشكوى لرئيس الأكاديمية')).toBe(true);
   });
 
@@ -358,7 +358,8 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
 
     // Tenancy Scoping verification via TenancyScoper
     const alexScope = TenancyScoper.getTicketQueryScope(alexStaffUser);
-    expect(alexScope.$or).toBeDefined();
+    expect(alexScope['routing.assignedBranchId']).toBeDefined();
+    expect(alexScope['routing.assignedDepartmentId']).toBeDefined();
 
     // Verify Alex staff cannot resolve Cairo ticket
     expect(() => TenancyScoper.assertCanResolve(alexStaffUser, cairoTicket)).toThrow(ForbiddenException);
@@ -387,9 +388,9 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
     );
 
     expect(resolvedTicket.status).toBe(TicketStatus.Resolved);
-    expect(resolvedTicket.resolution.resolvedBy.toString()).toBe(cairoStaffUser.userId);
-    expect(resolvedTicket.resolution.justification).toBe(validResolveDto.justification);
-    expect(resolvedTicket.resolution.resolvedAt).toBeDefined();
+    expect(resolvedTicket.resolution?.resolvedBy?.toString()).toBe(cairoStaffUser.userId);
+    expect(resolvedTicket.resolution?.justification).toBe(validResolveDto.justification);
+    expect(resolvedTicket.resolution?.resolvedAt).toBeDefined();
 
     // Sovereign Resolution by Academy President on Escalated Ticket
     const escalatedTicket = createMockTicketDoc({
@@ -414,7 +415,7 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
     );
 
     expect(presidentResolved.status).toBe(TicketStatus.Resolved);
-    expect(presidentResolved.resolution.resolvedBy.toString()).toBe(academyPresidentUser.userId);
+    expect(presidentResolved.resolution?.resolvedBy?.toString()).toBe(academyPresidentUser.userId);
   });
 
   it('Phase 5: Executive BI Aggregation and UTF-8 BOM CSV Export reflect nationwide metrics', async () => {
@@ -446,7 +447,7 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
     // 4. Presidential Escalation Queue
     const escalations = await analyticsService.getRecentEscalations(10);
     expect(escalations).toHaveLength(1);
-    expect(escalations[0].routing.isEscalatedToPresident).toBe(true);
+    expect(escalations[0]?.routing?.isEscalatedToPresident).toBe(true);
 
     // 5. UTF-8 BOM CSV Export
     const csvContent = await analyticsService.generateCsvReport();

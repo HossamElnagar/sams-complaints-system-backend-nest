@@ -49,6 +49,9 @@ export class TicketsService {
    * Central Complaints Head retains sole authority to inspect AI predictions and dispatch/escalate.
    */
   async dispatch(id: string, dto: DispatchTicketDto, user: AuthenticatedUser): Promise<TicketDocument> {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException('معرف الشكوى غير صالح');
+    }
     TenancyScoper.assertCanDispatch(user);
 
     const ticket = await this.ticketmodel.findById(id).exec();
@@ -108,6 +111,9 @@ export class TicketsService {
    * Requires mandatory written human justification.
    */
   async resolve(id: string, dto: ResolveTicketDto, user: AuthenticatedUser): Promise<TicketDocument> {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException('معرف الشكوى غير صالح');
+    }
     if (!dto.justification || dto.justification.trim().length < 10) {
       throw new BadRequestException('مبرر القرار إلزامي ويجب ألا يقل عن 10 أحرف');
     }
@@ -171,6 +177,9 @@ export class TicketsService {
 
   // Get ticket by student
   async findOneByStudent(ticketNumber: string) {
+    if (!ticketNumber || !ticketNumber.trim()) {
+      throw new BadRequestException('يرجى تقديم رقم الشكوى');
+    }
     const ticket = await this.ticketmodel
       .findOne({ ticketNumber: ticketNumber.trim().toUpperCase() })
       .populate('branchId', 'name code')
@@ -187,6 +196,9 @@ export class TicketsService {
 
   // Admin: get one ticket
   async findOneById(id: string) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException('معرف الشكوى غير صالح');
+    }
     const ticket = await this.ticketmodel
       .findById(id)
       .populate('branchId', 'name code')

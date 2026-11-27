@@ -15,7 +15,6 @@ import { AdminRole } from '../admins/enums/admin-role.enum.js';
 @Controller('analytics')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(
-  AdminRole.SUPER_ADMIN,
   AdminRole.ACADEMY_PRESIDENT,
   AdminRole.CENTRAL_COMPLAINTS_HEAD,
 )
