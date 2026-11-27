@@ -45,4 +45,12 @@ export class DepartmentsService {
     }
     return department;
   }
+
+  async update(id: string, data: Partial<{ name: string; code: string; isActive: boolean }>) {
+    const updated = await this.departmentModel.findByIdAndUpdate(id, data, { new: true }).exec();
+    if (!updated) {
+      throw new NotFoundException('القسم غير موجود');
+    }
+    return updated;
+  }
 }
