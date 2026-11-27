@@ -10,7 +10,8 @@ describe('AiBridgeService (Extended)', () => {
       const config: Record<string, string> = {
         AI_SUMMARIZE_URL: 'http://127.0.0.1:8001/summarize',
         AI_CLASSIFY_ROUTE_URL: 'http://127.0.0.1:8002/classify-route',
-        AI_SERVICE_MOCK: 'true', // Mock mode enabled for unit tests
+        AI_SERVICE_MOCK: 'true',
+        AI_CLASSIFY_MOCK: 'true', // Mock mode enabled for classifyRoute unit tests
         AI_TIMEOUT_MS: '10000',
       };
       return config[key];
@@ -29,34 +30,43 @@ describe('AiBridgeService (Extended)', () => {
     service = module.get<AiBridgeService>(AiBridgeService);
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('should be defined', () => {
     expect(service).toBeDefined();
   });
 
-  describe('summarize() - mock mode', () => {
-    it('should return a non-empty Arabic summary string', async () => {
+  describe('summarize() - live HTTP request contract', () => {
+    it('should send complaint_text and return summary response from microservice', async () => {
+      const complaintText = 'تقدمت بشكوى بشأن درجات مادة المحاسبة للفصل الدراسي الأول';
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: vi.fn().mockResolvedValue({
+          summary: 'شكوى بشأن درجات مادة المحاسبة للفصل الدراسي الأول',
+          original_text: complaintText,
+          status: 'success',
+        }),
+      });
+      vi.stubGlobal('fetch', mockFetch);
+
       const result = await service.summarize({
-        ticketId: 'ticket_001',
-        subject: 'اعتراض على نتيجة امتحان',
-        description: 'تقدمت بشكوى بشأن درجات مادة المحاسبة للفصل الدراسي الأول',
+        complaint_text: complaintText,
       });
 
+      expect(mockFetch).toHaveBeenCalledWith(
+        'http://127.0.0.1:8001/summarize',
+        expect.objectContaining({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ complaint_text: complaintText }),
+        }),
+      );
       expect(result).toBeDefined();
       expect(typeof result.summary).toBe('string');
       expect(result.summary.length).toBeGreaterThan(10);
-      expect(result.summary).toContain('اعتراض على نتيجة امتحان');
-    });
-
-    it('should include a truncated description in the mock summary', async () => {
-      const description = 'ل'.repeat(200);
-      const result = await service.summarize({
-        ticketId: 'ticket_002',
-        subject: 'موضوع الشكوى',
-        description,
-      });
-
-      // Mock truncates at 80 chars
-      expect(result.summary).toContain('ل'.repeat(80));
+      expect(result.summary).toContain('مادة المحاسبة');
     });
   });
 
@@ -118,6 +128,7 @@ describe('AiBridgeService (Extended)', () => {
       get: vi.fn((key: string): string | undefined => {
         const config: Record<string, string> = {
           AI_SERVICE_MOCK: 'false',
+          AI_CLASSIFY_MOCK: 'false',
           AI_TIMEOUT_MS: '5000',
           AI_SUMMARIZE_URL: 'http://127.0.0.1:8001/summarize',
           AI_CLASSIFY_ROUTE_URL: 'http://127.0.0.1:8002/classify-route',
@@ -149,9 +160,7 @@ describe('AiBridgeService (Extended)', () => {
 
       await expect(
         liveModeService.summarize({
-          ticketId: 't1',
-          subject: 'موضوع',
-          description: 'وصف',
+          complaint_text: 'وصف',
         }),
       ).rejects.toThrow(/503/);
 
@@ -168,9 +177,7 @@ describe('AiBridgeService (Extended)', () => {
 
       await expect(
         liveModeService.summarize({
-          ticketId: 't1',
-          subject: 'موضوع',
-          description: 'وصف',
+          complaint_text: 'وصف',
         }),
       ).rejects.toThrow(/invalid payload structure/i);
 

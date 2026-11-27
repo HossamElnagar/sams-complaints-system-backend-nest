@@ -95,9 +95,7 @@ export class AiConsumerService implements OnModuleInit, OnModuleDestroy {
       // Model 1: Summarize
       if (job.modelType === AiModelType.SUMMARIZE) {
         const summarizeResult = await this.aiBridgeService.summarize({
-          ticketId: ticket._id.toString(),
-          subject: ticket.subject,
-          description: ticket.description,
+          complaint_text: ticket.description,
         });
 
         ticket.aiAnalysis.summary = summarizeResult.summary;

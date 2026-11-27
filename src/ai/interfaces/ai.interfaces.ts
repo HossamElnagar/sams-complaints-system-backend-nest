@@ -1,11 +1,11 @@
 export interface SummarizeRequest {
-  ticketId: string;
-  subject: string;
-  description: string;
+  complaint_text: string;
 }
 
 export interface SummarizeResponse {
   summary: string;
+  original_text:string;
+  status: string
 }
 
 export interface ClassifyRouteRequest {
