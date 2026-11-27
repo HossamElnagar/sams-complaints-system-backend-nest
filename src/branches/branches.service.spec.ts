@@ -26,10 +26,12 @@ describe('BranchesService', () => {
   };
 
   // Allow `new branchModel(data)` to return a mock instance
-  const MockableBranchModel = function (data: any) {
-    return { ...mockBranch, ...data, save: vi.fn().mockResolvedValue({ ...mockBranch, ...data }) };
-  };
-  Object.assign(MockableBranchModel, mockBranchModel);
+  const MockableBranchModel = Object.assign(
+    function (data: any) {
+      return { ...mockBranch, ...data, save: vi.fn().mockResolvedValue({ ...mockBranch, ...data }) };
+    },
+    mockBranchModel,
+  );
 
   beforeEach(async () => {
     vi.clearAllMocks();

@@ -22,7 +22,7 @@ describe('TicketsService', () => {
     timeline: [] as any[],
     resolution: {} as any,
     branchId: undefined as any,
-    save: vi.fn().mockImplementation(function () {
+    save: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
       return Promise.resolve(this);
     }),
   };
@@ -109,8 +109,8 @@ describe('TicketsService', () => {
     );
 
     expect(updated.status).toBe(TicketStatus.InProgress);
-    expect(updated.routing.assignedBranchId?.toString()).toBe(targetBranch);
-    expect(updated.routing.assignedDepartmentId?.toString()).toBe(targetDept);
+    expect(updated.routing?.assignedBranchId?.toString()).toBe(targetBranch);
+    expect(updated.routing?.assignedDepartmentId?.toString()).toBe(targetDept);
     expect(updated.save).toHaveBeenCalled();
   });
 
@@ -131,8 +131,8 @@ describe('TicketsService', () => {
     );
 
     expect(updated.status).toBe(TicketStatus.InProgress);
-    expect(updated.routing.isEscalatedToPresident).toBe(true);
-    expect(updated.routing.escalationReason).toContain('قضية سيادية');
+    expect(updated.routing?.isEscalatedToPresident).toBe(true);
+    expect(updated.routing?.escalationReason).toContain('قضية سيادية');
   });
 
   it('Staff resolution should succeed when user belongs to assigned branch and department', async () => {
