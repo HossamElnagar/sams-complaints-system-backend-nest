@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
-import { Connection, Model, Types } from 'mongoose';
+import { type Connection, Model, Types } from 'mongoose';
 import { randomUUID } from 'crypto';
 import { AiOutboxJob, AiOutboxJobDocument } from './schemas/ai-outbox-job.schema.js';
 import { TaskProcessingStatus, AiModelType } from './enums/outbox.enums.js';
@@ -66,7 +66,13 @@ export class OutboxService {
         const isStandaloneError =
           txnError?.message?.includes('replica set') ||
           txnError?.message?.includes('Transaction numbers are only allowed on a replica set') ||
-          txnError?.code === 20;
+          txnError?.errorResponse?.errmsg?.includes('Transaction numbers') ||
+          txnError?.errorResponse?.message?.includes('retryable writes') ||
+          txnError?.originalError?.message?.includes('Transaction numbers') ||
+          txnError?.originalError?.message?.includes('replica set') ||
+          txnError?.code === 20 ||
+          txnError?.errorResponse?.code === 20 ||
+          txnError?.originalError?.code === 20;
 
         if (isStandaloneError) {
           this.logger.warn(
@@ -74,7 +80,7 @@ export class OutboxService {
           );
 
           // 2-Phase Fallback: Insert ticket first, then insert outbox records
-          savedTicket = await ticketInstance.save();
+          savedTicket = await ticketInstance.save({ session: undefined });
 
           await this.createOutboxJobsForTicket(savedTicket._id);
           return savedTicket;
