@@ -165,4 +165,4 @@ export class Ticket {
 
 export const TicketSchema = SchemaFactory.createForClass(Ticket);
 TicketSchema.index({ ticketNumber: 1 }, { unique: true });
-TicketSchema.index({ createdAt: -1 });
+TicketSchema.index({ createdAt: -1, _id: -1 });

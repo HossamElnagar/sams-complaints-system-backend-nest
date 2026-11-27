@@ -67,7 +67,7 @@ export class TicketsController {
   // PATCH /tickets/:id/dispatch
   @Patch(':id/dispatch')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(AdminRole.SUPER_ADMIN, AdminRole.CENTRAL_COMPLAINTS_HEAD)
+  @Roles(AdminRole.CENTRAL_COMPLAINTS_HEAD)
   async dispatch(
     @Param('id') id: string,
     @Body() dto: DispatchTicketDto,
@@ -83,11 +83,11 @@ export class TicketsController {
     };
   }
 
-  // 5- Department Staff / President: Resolve or Reject with Mandatory Justification
+  // 5- Department Staff / President / Branch Dean: Resolve or Reject with Mandatory Justification
   // PATCH /tickets/:id/resolve
   @Patch(':id/resolve')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(AdminRole.SUPER_ADMIN, AdminRole.DEPARTMENT_STAFF, AdminRole.ACADEMY_PRESIDENT)
+  @Roles(AdminRole.BRANCH_DEAN, AdminRole.DEPARTMENT_STAFF, AdminRole.ACADEMY_PRESIDENT)
   async resolve(
     @Param('id') id: string,
     @Body() dto: ResolveTicketDto,
