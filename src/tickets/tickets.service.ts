@@ -150,29 +150,108 @@ export class TicketsService {
   /**
    * Returns tickets strictly filtered by authenticated user's tenancy scope.
    */
-  async findScoped(user: AuthenticatedUser, filters?: { status?: string; category?: string }) {
-    const baseScope = TenancyScoper.getTicketQueryScope(user);
-    const query: any = { ...baseScope };
+async findScoped(
+  user: AuthenticatedUser,
+  filters?: { status?: string; category?: string; 
+    cursor?: string; limit?: number; priority?: string; 
+    search?: string; sortBy?: 'newest' | 'oldest' },
+) {
+  const baseScope = TenancyScoper.getTicketQueryScope(user);
+  const andConditions: Record<string, any>[] = [baseScope];
 
-    if (filters?.status) {
-      query.status = filters.status;
-    }
-    if (filters?.category) {
-      query.category = filters.category;
-    }
-
-    return this.ticketmodel
-      .find(query)
-      .populate('branchId', 'name code')
-      .populate('routing.assignedBranchId', 'name code')
-      .populate('routing.assignedDepartmentId', 'name code')
-      .sort({ createdAt: -1 })
-      .exec();
+  if (filters?.status === 'مصعدة للرئيس') {
+    andConditions.push({  'routing.isEscalatedToPresident': true });
+  }else if (filters?.status) {
+    andConditions.push({ status: filters.status });
   }
 
+
+  if (filters?.category) {
+    andConditions.push({ category: filters.category });
+  }
+
+  if (filters?.priority) {
+    andConditions.push({ priority: filters.priority });
+  }
+
+
+  if (filters?.search && filters.search.trim()) {
+    const escaped = filters?.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escaped, 'i');
+    andConditions.push({
+      $or: [
+        { ticketNumber: regex},
+        { studentName: regex },
+        { studentEmail: regex },
+        { studentPhone: regex },
+        { subject: regex },
+      ],
+    });
+  }
+
+  const rawLimit = Number(filters?.limit);
+  const safeLimit =
+    Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.min(Math.floor(rawLimit), 10)
+      : 10;
+  const isOldest = filters?.sortBy === 'oldest';  //store boolean value
+  
+  const sortOrder: Record<string, 1 | -1> = isOldest 
+   ? { createdAt: 1, _id:1}
+   : {createdAt: -1, _id: -1};
+
+  if (filters?.cursor) {
+    const [dateStr, idStr] = filters.cursor.split('|');
+    const cursorDate = new Date(dateStr);
+
+    if (!dateStr || !idStr || Number.isNaN(cursorDate.getTime()) || !Types.ObjectId.isValid(idStr)) {
+      throw new BadRequestException('مؤشر الصفحة غير صالح');
+    }  // curser validation
+
+    const op = isOldest ? '$gt' : '$lt';
+    andConditions.push({
+      $or: [
+        {createdAt:{ [op]: cursorDate}},
+        {createdAt: cursorDate, _id:{ [op]: new Types.ObjectId(idStr) }},
+      ]
+    });
+
+  }
+   // single MongoDB query db level
+  const mongoQuery = andConditions.length === 1 ? andConditions[0] : { $and:andConditions};
+
+  const docs = await this.ticketmodel
+    .find(mongoQuery)
+    .populate('branchId', 'name code')
+    .populate('routing.assignedBranchId', 'name code')
+    .populate('routing.assignedDepartmentId', 'name code')
+    .sort(sortOrder)
+    .limit(safeLimit + 1)
+    .exec();
+
+  const hasMore = docs.length > safeLimit;
+  const items = hasMore ? docs.slice(0, safeLimit) : docs;
+  const lastItem = items.length > 0 ? items[items.length - 1] : null;
+  const nextCursor =
+    hasMore && lastItem
+      ? `${new Date((lastItem as any).createdAt).toISOString()}|${lastItem._id.toString()}`
+      : null;
+
+  return {
+    items,
+    nextCursor,
+    hasMore,
+    limit: safeLimit,
+  };
+}
+  
+  
+
+
   // Admin: get all tickets for admin dashboard
-  async findAll() {
-    return this.ticketmodel.find().sort({ createdAt: -1 }).exec();
+  async findAll(limit = 10) {
+    const safeLimit = Math.min(Math.max(limit, 1), 10); // Ensure limit is between 1 and 10
+    return this.ticketmodel.find().sort({ createdAt: -1, _id: -1 }).limit(safeLimit).exec();
   }
 
   // Get ticket by student
@@ -213,12 +292,19 @@ export class TicketsService {
     return ticket;
   }
 
+
+
+
+  
+ 
+
   // Admin: get all tickets for a specific branch
-  async findByBranch(branch: string | null) {
+  async findByBranch(branch: string | null, limit = 10) {
     if (!branch) {
       throw new ForbiddenException('الحساب غير مرتبط بفرع');
     }
 
+    const safeLimit = Math.min(Math.max(limit, 1), 10);
     return this.ticketmodel
       .find({
         $or: [
@@ -226,7 +312,8 @@ export class TicketsService {
           ...(Types.ObjectId.isValid(branch) ? [{ branchId: new Types.ObjectId(branch) }] : []),
         ],
       })
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(safeLimit)
       .exec();
   }
 }

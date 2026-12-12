@@ -115,21 +115,68 @@ describe('TicketsController', () => {
 
   // ─────────────────────────────────────────────────────────────────────────
   describe('GET /tickets/admin/scoped (findScoped)', () => {
-    it('should return scoped tickets for the authenticated user', async () => {
-      mockTicketsService.findScoped.mockResolvedValue([mockTicket]);
+    it('should return paginated scoped tickets for the authenticated user', async () => {
+      mockTicketsService.findScoped.mockResolvedValue({
+        items: [mockTicket],
+        nextCursor: null,
+        hasMore: false,
+        limit: 10,
+      });
       const req = makeCentralHeadReq();
 
-      const result = await controller.findScoped(req as any, undefined, undefined);
-      expect(ticketsService.findScoped).toHaveBeenCalledWith(req.user, { status: undefined, category: undefined });
-      expect(result).toHaveLength(1);
+      const result = await controller.findScoped(
+        req as any,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      );
+      expect(ticketsService.findScoped).toHaveBeenCalledWith(req.user, {
+        status: undefined,
+        category: undefined,
+        priority: undefined,
+        search: undefined,
+        sortBy: undefined,
+        cursor: undefined,
+        limit: undefined,
+      });
+      expect(result.items).toHaveLength(1);
+      expect(result.limit).toBe(10);
+      expect(result.hasMore).toBe(false);
     });
 
-    it('should pass status filter to service when provided', async () => {
-      mockTicketsService.findScoped.mockResolvedValue([]);
+    it('should pass status, category, priority, search, sortBy, cursor, and numeric limit filters to service', async () => {
+      mockTicketsService.findScoped.mockResolvedValue({
+        items: [],
+        nextCursor: null,
+        hasMore: false,
+        limit: 5,
+      });
       const req = makeStaffReq();
+      const cursor = '2026-11-30T10:00:00.000Z|674a1b2c3d4e5f6789012345';
 
-      await controller.findScoped(req as any, 'مفتوحة', undefined);
-      expect(ticketsService.findScoped).toHaveBeenCalledWith(req.user, { status: 'مفتوحة', category: undefined });
+      await controller.findScoped(
+        req as any,
+        'مفتوحة',
+        'أكاديمي',
+        'عاجل',
+        'TCK-10',
+        'oldest',
+        cursor,
+        5,
+      );
+      expect(ticketsService.findScoped).toHaveBeenCalledWith(req.user, {
+        status: 'مفتوحة',
+        category: 'أكاديمي',
+        priority: 'عاجل',
+        search: 'TCK-10',
+        sortBy: 'oldest',
+        cursor,
+        limit: 5,
+      });
     });
   });
 

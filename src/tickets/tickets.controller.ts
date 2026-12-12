@@ -58,9 +58,15 @@ export class TicketsController {
     @Req() req: any,
     @Query('status') status?: string,
     @Query('category') category?: string,
+    @Query('priority') priority?: string,
+    @Query('search') search?: string,
+    @Query('sortBy') sortBy?: 'newest' | 'oldest' ,
+    @Query('cursor') cursor?:string,
+    @Query('limit') limit?: number, 
   ) {
     const user: AuthenticatedUser = req.user;
-    return this.ticketsService.findScoped(user, { status, category });
+    return this.ticketsService.findScoped(user, 
+      { status, category, priority, search, sortBy, cursor, limit: limit !== undefined ? Number(limit): undefined });
   }
 
   // 4- Central Complaints Head: Dispatch or Escalate
