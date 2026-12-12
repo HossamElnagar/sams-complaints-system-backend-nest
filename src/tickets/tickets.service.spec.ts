@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { TicketsService } from './tickets.service.js';
 import { Ticket, TicketStatus } from './schemas/ticket.schema.js';
@@ -27,20 +27,21 @@ describe('TicketsService', () => {
     }),
   };
 
+  const mockExec = vi.fn().mockResolvedValue([mockTicketInstance]);
+  const mockLimit = vi.fn().mockReturnValue({ exec: mockExec });
+  const mockSort = vi.fn().mockReturnValue({ limit: mockLimit, exec: mockExec });
+  const mockPopulate = vi.fn();
+  const mockQueryChain = {
+    populate: mockPopulate,
+    sort: mockSort,
+    limit: mockLimit,
+    exec: mockExec,
+  };
+  mockPopulate.mockReturnValue(mockQueryChain);
+
   const mockTicketModel = {
     new: vi.fn(),
-    find: vi.fn().mockReturnValue({
-      populate: vi.fn().mockReturnValue({
-        populate: vi.fn().mockReturnValue({
-          populate: vi.fn().mockReturnValue({
-            sort: vi.fn().mockReturnValue({
-              exec: vi.fn().mockResolvedValue([mockTicketInstance]),
-            }),
-          }),
-        }),
-      }),
-      sort: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([mockTicketInstance]) }),
-    }),
+    find: vi.fn().mockReturnValue(mockQueryChain),
     findOne: vi.fn().mockReturnValue({
       populate: vi.fn().mockReturnValue({
         populate: vi.fn().mockReturnValue({
@@ -67,6 +68,9 @@ describe('TicketsService', () => {
   };
 
   beforeEach(async () => {
+    vi.clearAllMocks();
+    mockPopulate.mockReturnValue(mockQueryChain);
+    mockExec.mockResolvedValue([mockTicketInstance]);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         TicketsService,
@@ -185,5 +189,124 @@ describe('TicketsService', () => {
         staffWrongBranch,
       ),
     ).rejects.toThrow(ForbiddenException);
+  });
+
+  describe('findScoped cursor pagination', () => {
+    const centralHead: AuthenticatedUser = {
+      userId: new Types.ObjectId().toString(),
+      email: 'head@academy.edu',
+      role: AdminRole.CENTRAL_COMPLAINTS_HEAD,
+    };
+
+    it('should cap limit at 10 even if a larger limit is requested', async () => {
+      mockExec.mockResolvedValueOnce([mockTicketInstance]);
+
+      const result = await service.findScoped(centralHead, { limit: 99 });
+
+      expect(mockLimit).toHaveBeenCalledWith(11);
+      expect(result.limit).toBe(10);
+      expect(result.items).toHaveLength(1);
+      expect(result.hasMore).toBe(false);
+      expect(result.nextCursor).toBeNull();
+    });
+
+    it('should return 10 items and nextCursor when 11 docs exist', async () => {
+      const baseTime = new Date('2026-11-30T10:00:00.000Z').getTime();
+      const elevenDocs = Array.from({ length: 11 }, (_, idx) => ({
+        _id: new Types.ObjectId(),
+        createdAt: new Date(baseTime - idx * 1000),
+      }));
+      mockExec.mockResolvedValueOnce(elevenDocs);
+
+      const result = await service.findScoped(centralHead, { limit: 10 });
+
+      expect(result.items).toHaveLength(10);
+      expect(result.hasMore).toBe(true);
+      expect(result.nextCursor).toBe(
+        `${elevenDocs[9].createdAt.toISOString()}|${elevenDocs[9]._id.toString()}`,
+      );
+    });
+
+    it('should build $and + $or cursor condition when valid cursor is passed', async () => {
+      const cursorId = new Types.ObjectId().toString();
+      const cursorDate = '2026-11-30T09:50:00.000Z';
+      mockExec.mockResolvedValueOnce([]);
+
+      await service.findScoped(centralHead, {
+        status: TicketStatus.Open,
+        cursor: `${cursorDate}|${cursorId}`,
+      });
+
+      expect(mockTicketModel.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          $and: expect.arrayContaining([
+            expect.objectContaining({ status: TicketStatus.Open }),
+            expect.objectContaining({ $or: expect.any(Array) }),
+          ]),
+        }),
+      );
+    });
+
+    it('should throw BadRequestException when cursor is malformed', async () => {
+      await expect(
+        service.findScoped(centralHead, { cursor: 'not-a-valid-cursor' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should filter by priority when priority filter is provided', async () => {
+      mockExec.mockResolvedValueOnce([]);
+
+      await service.findScoped(centralHead, { priority: 'عالية' });
+
+      expect(mockTicketModel.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          $and: expect.arrayContaining([
+            expect.objectContaining({ priority: 'عالية' }),
+          ]),
+        }),
+      );
+    });
+
+    it('should query routing.isEscalatedToPresident when status is مصعدة للرئيس', async () => {
+      mockExec.mockResolvedValueOnce([]);
+
+      await service.findScoped(centralHead, { status: 'مصعدة للرئيس' });
+
+      expect(mockTicketModel.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          $and: expect.arrayContaining([
+            expect.objectContaining({ 'routing.isEscalatedToPresident': true }),
+          ]),
+        }),
+      );
+    });
+
+    it('should escape regex special characters in search filter', async () => {
+      mockExec.mockResolvedValueOnce([]);
+
+      await service.findScoped(centralHead, { search: 'TCK-[10]+' });
+
+      const queryArg = mockTicketModel.find.mock.calls[0][0];
+      const searchCond = queryArg.$and.find((c: any) => Array.isArray(c.$or));
+      expect(searchCond).toBeDefined();
+      expect(searchCond.$or[0].ticketNumber).toBeInstanceOf(RegExp);
+      expect(searchCond.$or[0].ticketNumber.source).toBe('TCK-\\[10\\]\\+');
+    });
+
+    it('should sort ascending and use $gt cursor operator when sortBy is oldest', async () => {
+      const cursorId = new Types.ObjectId().toString();
+      const cursorDate = '2026-11-30T09:50:00.000Z';
+      mockExec.mockResolvedValueOnce([]);
+
+      await service.findScoped(centralHead, {
+        sortBy: 'oldest',
+        cursor: `${cursorDate}|${cursorId}`,
+      });
+
+      expect(mockSort).toHaveBeenCalledWith({ createdAt: 1, _id: 1 });
+      const queryArg = mockTicketModel.find.mock.calls[0][0];
+      const cursorCond = queryArg.$and.find((c: any) => Array.isArray(c.$or));
+      expect(cursorCond.$or[0].createdAt).toHaveProperty('$gt');
+    });
   });
 });
