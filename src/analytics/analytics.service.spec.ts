@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { BadRequestException } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 import { AnalyticsService } from './analytics.service.js';
@@ -148,26 +149,75 @@ describe('AnalyticsService', () => {
   });
 
   describe('getRecentEscalations()', () => {
-    it('should query tickets with isEscalatedToPresident=true up to the specified limit', async () => {
-      const mockEscalatedTickets = [{ _id: 'ticket1', routing: { isEscalatedToPresident: true } }];
+    const setupEscalationFindMock = (resolvedDocs: any[]) => {
+      const mockExec = vi.fn().mockResolvedValue(resolvedDocs);
+      const mockLimit = vi.fn().mockReturnValue({ exec: mockExec });
+      const mockSort = vi.fn().mockReturnValue({ limit: mockLimit });
+      const mockPopulate3 = vi.fn().mockReturnValue({ sort: mockSort });
+      const mockPopulate2 = vi.fn().mockReturnValue({ populate: mockPopulate3 });
+      const mockPopulate1 = vi.fn().mockReturnValue({ populate: mockPopulate2 });
+      mockTicketModel.find.mockReturnValue({ populate: mockPopulate1 });
+      return { mockLimit, mockSort };
+    };
 
-      mockTicketModel.find.mockReturnValue({
-        populate: vi.fn().mockReturnValue({
-          populate: vi.fn().mockReturnValue({
-            populate: vi.fn().mockReturnValue({
-              sort: vi.fn().mockReturnValue({
-                limit: vi.fn().mockReturnValue({
-                  exec: vi.fn().mockResolvedValue(mockEscalatedTickets),
-                }),
-              }),
-            }),
-          }),
-        }),
-      });
+    it('should return paginated escalations capped at limit 10', async () => {
+      const mockEscalatedTickets = [
+        {
+          _id: new Types.ObjectId(),
+          updatedAt: new Date('2026-11-30T10:00:00.000Z'),
+          routing: { isEscalatedToPresident: true },
+        },
+      ];
+      const { mockLimit, mockSort } = setupEscalationFindMock(mockEscalatedTickets);
 
-      const result = await service.getRecentEscalations(5);
-      expect(result).toHaveLength(1);
+      const result = await service.getRecentEscalations(99);
       expect(mockTicketModel.find).toHaveBeenCalledWith({ 'routing.isEscalatedToPresident': true });
+      expect(mockSort).toHaveBeenCalledWith({ updatedAt: -1, _id: -1 });
+      expect(mockLimit).toHaveBeenCalledWith(11);
+      expect(result.items).toHaveLength(1);
+      expect(result.limit).toBe(10);
+      expect(result.hasMore).toBe(false);
+      expect(result.nextCursor).toBeNull();
+    });
+
+    it('should return 10 items and nextCursor when 11 escalated docs exist', async () => {
+      const baseTime = new Date('2026-11-30T10:00:00.000Z').getTime();
+      const elevenDocs = Array.from({ length: 11 }, (_, idx) => ({
+        _id: new Types.ObjectId(),
+        updatedAt: new Date(baseTime - idx * 1000),
+        routing: { isEscalatedToPresident: true },
+      }));
+      setupEscalationFindMock(elevenDocs);
+
+      const result = await service.getRecentEscalations(10);
+      expect(result.items).toHaveLength(10);
+      expect(result.hasMore).toBe(true);
+      expect(result.nextCursor).toBe(
+        `${elevenDocs[9].updatedAt.toISOString()}|${elevenDocs[9]._id.toString()}`,
+      );
+    });
+
+    it('should apply updatedAt|_id $or condition when valid cursor is provided', async () => {
+      const cursorId = new Types.ObjectId().toString();
+      const cursorDate = '2026-11-30T09:50:00.000Z';
+      setupEscalationFindMock([]);
+
+      await service.getRecentEscalations(10, `${cursorDate}|${cursorId}`);
+
+      expect(mockTicketModel.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          $and: expect.arrayContaining([
+            { 'routing.isEscalatedToPresident': true },
+            expect.objectContaining({ $or: expect.any(Array) }),
+          ]),
+        }),
+      );
+    });
+
+    it('should throw BadRequestException when cursor is malformed', async () => {
+      await expect(service.getRecentEscalations(10, 'invalid-cursor')).rejects.toThrow(
+        BadRequestException,
+      );
     });
   });
 

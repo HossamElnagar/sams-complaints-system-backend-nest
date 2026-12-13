@@ -1,6 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { Ticket, TicketDocument, TicketStatus } from '../tickets/schemas/ticket.schema.js';
 import { Branch, BranchDocument } from '../branches/schemas/branch.schema.js';
 
@@ -191,18 +191,62 @@ export class AnalyticsService {
   }
 
   /**
-   * 4. Retrieve recent cases escalated to the President for immediate review
+   * 4. Retrieve recent cases escalated to the President with cursor pagination (max 10 per page)
    */
-  async getRecentEscalations(limit = 10) {
-    return this.ticketModel
-      .find({ 'routing.isEscalatedToPresident': true })
+  async getRecentEscalations(limit = 10, cursor?: string | null) {
+    const rawLimit = Number(limit);
+    const safeLimit =
+      Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.min(Math.floor(rawLimit), 10)
+        : 10;
+
+    const andConditions: Record<string, any>[] = [
+      { 'routing.isEscalatedToPresident': true },
+    ];
+
+    if (cursor) {
+      const [dateStr, idStr] = cursor.split('|');
+      const cursorDate = new Date(dateStr);
+
+      if (!dateStr || !idStr || Number.isNaN(cursorDate.getTime()) || !Types.ObjectId.isValid(idStr)) {
+        throw new BadRequestException('مؤشر الصفحة غير صالح. يرجى التحقق من الرابط أو إعادة تحميل الصفحة.');
+      }
+
+      andConditions.push({
+        $or: [
+          { updatedAt: { $lt: cursorDate } },
+          { updatedAt: cursorDate, _id: { $lt: new Types.ObjectId(idStr) } },
+        ],
+      });
+    }
+
+    const query = andConditions.length === 1 ? andConditions[0] : { $and: andConditions };
+
+    const docs = await this.ticketModel
+      .find(query)
       .populate('branchId', 'name code')
       .populate('routing.assignedBranchId', 'name code')
       .populate('routing.assignedDepartmentId', 'name code')
-      .sort({ updatedAt: -1 })
-      .limit(limit)
+      .sort({ updatedAt: -1, _id: -1 })
+      .limit(safeLimit + 1)
       .exec();
-  }
+
+    const hasMore = docs.length > safeLimit;
+    const items = hasMore ? docs.slice(0, safeLimit) : docs;
+    const lastItem = items.length > 0 ? items[items.length - 1] : null;
+    const nextCursor =
+      hasMore && lastItem
+        ? `${new Date((lastItem as any).updatedAt ?? (lastItem as any).createdAt).toISOString()}|${lastItem._id.toString()}`
+        : null;
+
+    return {
+      items,
+      nextCursor,
+      hasMore,
+      limit: safeLimit,
+    };
+  }   
+
 
   /**
    * 5. Generate UTF-8 encoded Arabic CSV report for institutional recordkeeping
