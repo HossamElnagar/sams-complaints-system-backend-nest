@@ -445,7 +445,7 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
     expect(categoryBreakdown[0].category).toBe('أكاديمي');
 
     // 4. Presidential Escalation Queue
-    const escalations = await analyticsService.getRecentEscalations(10);
+    const escalations = await analyticsService.getRecentEscalations(20);
     expect(escalations.items).toHaveLength(1);
     expect(escalations.items[0]?.routing?.isEscalatedToPresident).toBe(true);
     expect(escalations.hasMore).toBe(false);

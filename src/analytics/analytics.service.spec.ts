@@ -160,7 +160,7 @@ describe('AnalyticsService', () => {
       return { mockLimit, mockSort };
     };
 
-    it('should return paginated escalations capped at limit 10', async () => {
+    it('should return paginated escalations capped at limit 20', async () => {
       const mockEscalatedTickets = [
         {
           _id: new Types.ObjectId(),
@@ -173,27 +173,27 @@ describe('AnalyticsService', () => {
       const result = await service.getRecentEscalations(99);
       expect(mockTicketModel.find).toHaveBeenCalledWith({ 'routing.isEscalatedToPresident': true });
       expect(mockSort).toHaveBeenCalledWith({ updatedAt: -1, _id: -1 });
-      expect(mockLimit).toHaveBeenCalledWith(11);
+      expect(mockLimit).toHaveBeenCalledWith(21);
       expect(result.items).toHaveLength(1);
-      expect(result.limit).toBe(10);
+      expect(result.limit).toBe(20);
       expect(result.hasMore).toBe(false);
       expect(result.nextCursor).toBeNull();
     });
 
-    it('should return 10 items and nextCursor when 11 escalated docs exist', async () => {
+    it('should return 20 items and nextCursor when 21 escalated docs exist', async () => {
       const baseTime = new Date('2026-11-30T10:00:00.000Z').getTime();
-      const elevenDocs = Array.from({ length: 11 }, (_, idx) => ({
+      const twentyOneDocs = Array.from({ length: 21 }, (_, idx) => ({
         _id: new Types.ObjectId(),
         updatedAt: new Date(baseTime - idx * 1000),
         routing: { isEscalatedToPresident: true },
       }));
-      setupEscalationFindMock(elevenDocs);
+      setupEscalationFindMock(twentyOneDocs);
 
-      const result = await service.getRecentEscalations(10);
-      expect(result.items).toHaveLength(10);
+      const result = await service.getRecentEscalations(20);
+      expect(result.items).toHaveLength(20);
       expect(result.hasMore).toBe(true);
       expect(result.nextCursor).toBe(
-        `${elevenDocs[9].updatedAt.toISOString()}|${elevenDocs[9]._id.toString()}`,
+        `${twentyOneDocs[19].updatedAt.toISOString()}|${twentyOneDocs[19]._id.toString()}`,
       );
     });
 
@@ -202,7 +202,7 @@ describe('AnalyticsService', () => {
       const cursorDate = '2026-11-30T09:50:00.000Z';
       setupEscalationFindMock([]);
 
-      await service.getRecentEscalations(10, `${cursorDate}|${cursorId}`);
+      await service.getRecentEscalations(20, `${cursorDate}|${cursorId}`);
 
       expect(mockTicketModel.find).toHaveBeenCalledWith(
         expect.objectContaining({

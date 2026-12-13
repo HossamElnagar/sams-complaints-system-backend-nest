@@ -82,22 +82,22 @@ describe('AnalyticsController', () => {
   });
 
   describe('GET /analytics/escalations', () => {
-    it('should return paginated escalations with default limit of 10', async () => {
+    it('should return paginated escalations with default limit of 20', async () => {
       mockAnalyticsService.getRecentEscalations.mockResolvedValue({
         items: [{ _id: 'e1' }],
         nextCursor: null,
         hasMore: false,
-        limit: 10,
+        limit: 20,
       });
 
       const result = await controller.getRecentEscalations(undefined, undefined);
-      expect(analyticsService.getRecentEscalations).toHaveBeenCalledWith(10, undefined);
+      expect(analyticsService.getRecentEscalations).toHaveBeenCalledWith(20, undefined);
       expect(result.items).toHaveLength(1);
-      expect(result.limit).toBe(10);
+      expect(result.limit).toBe(20);
       expect(result.hasMore).toBe(false);
     });
 
-    it('should cap custom limit at 10 and forward cursor parameter', async () => {
+    it('should cap custom limit at 20 and forward cursor parameter', async () => {
       const cursor = '2026-11-30T10:00:00.000Z|674a1b2c3d4e5f6789012345';
       mockAnalyticsService.getRecentEscalations.mockResolvedValue({
         items: [],
@@ -110,7 +110,7 @@ describe('AnalyticsController', () => {
       expect(analyticsService.getRecentEscalations).toHaveBeenCalledWith(5, cursor);
 
       await controller.getRecentEscalations('100', undefined);
-      expect(analyticsService.getRecentEscalations).toHaveBeenCalledWith(10, undefined);
+      expect(analyticsService.getRecentEscalations).toHaveBeenCalledWith(20, undefined);
     });
   });
 

@@ -192,8 +192,8 @@ async findScoped(
   const rawLimit = Number(filters?.limit);
   const safeLimit =
     Number.isFinite(rawLimit) && rawLimit > 0
-      ? Math.min(Math.floor(rawLimit), 10)
-      : 10;
+      ? Math.min(Math.floor(rawLimit), 20)
+      : 20;
   const isOldest = filters?.sortBy === 'oldest';  //store boolean value
   
   const sortOrder: Record<string, 1 | -1> = isOldest 
@@ -249,8 +249,8 @@ async findScoped(
 
 
   // Admin: get all tickets for admin dashboard
-  async findAll(limit = 10) {
-    const safeLimit = Math.min(Math.max(limit, 1), 10); // Ensure limit is between 1 and 10
+  async findAll(limit = 20) {
+    const safeLimit = Math.min(Math.max(limit, 1), 20); // Ensure limit is between 1 and 20
     return this.ticketmodel.find().sort({ createdAt: -1, _id: -1 }).limit(safeLimit).exec();
   }
 
@@ -299,12 +299,12 @@ async findScoped(
  
 
   // Admin: get all tickets for a specific branch
-  async findByBranch(branch: string | null, limit = 10) {
+  async findByBranch(branch: string | null, limit = 20) {
     if (!branch) {
       throw new ForbiddenException('الحساب غير مرتبط بفرع');
     }
 
-    const safeLimit = Math.min(Math.max(limit, 1), 10);
+    const safeLimit = Math.min(Math.max(limit, 1), 20);
     return this.ticketmodel
       .find({
         $or: [

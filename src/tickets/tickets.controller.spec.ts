@@ -120,7 +120,7 @@ describe('TicketsController', () => {
         items: [mockTicket],
         nextCursor: null,
         hasMore: false,
-        limit: 10,
+        limit: 20,
       });
       const req = makeCentralHeadReq();
 
@@ -144,7 +144,7 @@ describe('TicketsController', () => {
         limit: undefined,
       });
       expect(result.items).toHaveLength(1);
-      expect(result.limit).toBe(10);
+      expect(result.limit).toBe(20);
       expect(result.hasMore).toBe(false);
     });
 
