@@ -191,14 +191,14 @@ export class AnalyticsService {
   }
 
   /**
-   * 4. Retrieve recent cases escalated to the President with cursor pagination (max 10 per page)
+   * 4. Retrieve recent cases escalated to the President with cursor pagination (max 20 per page)
    */
-  async getRecentEscalations(limit = 10, cursor?: string | null) {
+  async getRecentEscalations(limit = 20, cursor?: string | null) {
     const rawLimit = Number(limit);
     const safeLimit =
       Number.isFinite(rawLimit) && rawLimit > 0
-        ? Math.min(Math.floor(rawLimit), 10)
-        : 10;
+        ? Math.min(Math.floor(rawLimit), 20)
+        : 20;
 
     const andConditions: Record<string, any>[] = [
       { 'routing.isEscalatedToPresident': true },

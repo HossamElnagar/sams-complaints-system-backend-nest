@@ -41,11 +41,11 @@ export class AnalyticsController {
     @Query('limit') limit?: string,
     @Query('cursor') cursor?: string,
   ) {
-    const parsed = limit !== undefined ? Number(limit) : 10;
+    const parsed = limit !== undefined ? Number(limit) : 20;
     const numLimit =
       Number.isFinite(parsed) && parsed > 0
-        ? Math.min(Math.floor(parsed), 10)
-        : 10;
+        ? Math.min(Math.floor(parsed), 20)
+        : 20;
     return this.analyticsService.getRecentEscalations(numLimit, cursor);
   }
 
