@@ -82,22 +82,35 @@ describe('AnalyticsController', () => {
   });
 
   describe('GET /analytics/escalations', () => {
-    it('should return recent escalations with default limit of 10', async () => {
-      mockAnalyticsService.getRecentEscalations.mockResolvedValue([{ _id: 'e1' }]);
+    it('should return paginated escalations with default limit of 10', async () => {
+      mockAnalyticsService.getRecentEscalations.mockResolvedValue({
+        items: [{ _id: 'e1' }],
+        nextCursor: null,
+        hasMore: false,
+        limit: 10,
+      });
 
-      const result = await controller.getRecentEscalations(undefined);
-      expect(analyticsService.getRecentEscalations).toHaveBeenCalledWith(10);
-      expect(result).toHaveLength(1);
+      const result = await controller.getRecentEscalations(undefined, undefined);
+      expect(analyticsService.getRecentEscalations).toHaveBeenCalledWith(10, undefined);
+      expect(result.items).toHaveLength(1);
+      expect(result.limit).toBe(10);
+      expect(result.hasMore).toBe(false);
     });
 
-    it('should respect custom limit query parameter capped at 50', async () => {
-      mockAnalyticsService.getRecentEscalations.mockResolvedValue([]);
+    it('should cap custom limit at 10 and forward cursor parameter', async () => {
+      const cursor = '2026-11-30T10:00:00.000Z|674a1b2c3d4e5f6789012345';
+      mockAnalyticsService.getRecentEscalations.mockResolvedValue({
+        items: [],
+        nextCursor: null,
+        hasMore: false,
+        limit: 5,
+      });
 
-      await controller.getRecentEscalations('25');
-      expect(analyticsService.getRecentEscalations).toHaveBeenCalledWith(25);
+      await controller.getRecentEscalations('5', cursor);
+      expect(analyticsService.getRecentEscalations).toHaveBeenCalledWith(5, cursor);
 
-      await controller.getRecentEscalations('100');
-      expect(analyticsService.getRecentEscalations).toHaveBeenCalledWith(50);
+      await controller.getRecentEscalations('100', undefined);
+      expect(analyticsService.getRecentEscalations).toHaveBeenCalledWith(10, undefined);
     });
   });
 

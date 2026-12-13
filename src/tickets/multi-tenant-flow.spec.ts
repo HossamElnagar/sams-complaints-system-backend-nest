@@ -446,8 +446,10 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
 
     // 4. Presidential Escalation Queue
     const escalations = await analyticsService.getRecentEscalations(10);
-    expect(escalations).toHaveLength(1);
-    expect(escalations[0]?.routing?.isEscalatedToPresident).toBe(true);
+    expect(escalations.items).toHaveLength(1);
+    expect(escalations.items[0]?.routing?.isEscalatedToPresident).toBe(true);
+    expect(escalations.hasMore).toBe(false);
+    expect(escalations.nextCursor).toBeNull();
 
     // 5. UTF-8 BOM CSV Export
     const csvContent = await analyticsService.generateCsvReport();

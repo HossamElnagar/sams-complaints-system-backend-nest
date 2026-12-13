@@ -37,10 +37,18 @@ export class AnalyticsController {
   }
 
   @Get('escalations')
-  async getRecentEscalations(@Query('limit') limit?: string) {
-    const numLimit = limit ? Math.min(Number(limit), 50) : 10;
-    return this.analyticsService.getRecentEscalations(numLimit);
+  async getRecentEscalations(
+    @Query('limit') limit?: string,
+    @Query('cursor') cursor?: string,
+  ) {
+    const parsed = limit !== undefined ? Number(limit) : 10;
+    const numLimit =
+      Number.isFinite(parsed) && parsed > 0
+        ? Math.min(Math.floor(parsed), 10)
+        : 10;
+    return this.analyticsService.getRecentEscalations(numLimit, cursor);
   }
+
 
   @Get('export/csv')
   async exportCsv(@Res() res: Response) {
