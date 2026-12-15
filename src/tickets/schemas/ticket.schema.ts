@@ -23,7 +23,14 @@ export enum TicketStatus {
   Open = 'قيد الانتظار',
   InProgress = 'قيد المعالجة',
   Resolved = 'تم الحل',
+  Reopened = 'مُعاد فتحها',
+  Closed = 'مغلقة نهائياً',
   Rejected = 'مرفوضة',
+}
+
+export enum ClosureType {
+  StudentConfirmed = 'STUDENT_CONFIRMED',
+  AutoClosed = 'AUTO_CLOSED',
 }
 
 @Schema({ _id: false })
@@ -63,6 +70,15 @@ export class TicketRouting {
 
   @Prop({ trim: true, type: String })
   escalationReason?: string;
+
+  @Prop({ default: false, type: Boolean })
+  isEscalatedToCentralHead?: boolean;
+
+  @Prop({ trim: true, type: String })
+  centralEscalationReason?: string;
+
+  @Prop({ type: Date, default: null })
+  centralEscalatedAt?: Date | null;
 }
 
 @Schema({ _id: false })
@@ -75,6 +91,45 @@ export class TicketResolution {
 
   @Prop({ type: Date, default: null })
   resolvedAt?: Date | null;
+
+  @Prop({ type: Date, default: null })
+  confirmationDeadline?: Date | null;
+
+  @Prop({ type: Date, default: null })
+  closedAt?: Date | null;
+
+  @Prop({ type: String, enum: ClosureType, default: null })
+  closureType?: ClosureType | null;
+
+  @Prop({ type: Number, min: 1, max: 5, default: null })
+  studentRating?: number | null;
+
+  @Prop({ trim: true, maxLength: 500, type: String })
+  studentFeedback?: string;
+}
+
+@Schema({ _id: false })
+export class TicketReopenEntry {
+  @Prop({ required: true, trim: true, maxLength: 1000, type: String })
+  reason: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'Admin', default: null })
+  previousResolvedBy?: Types.ObjectId | null;
+
+  @Prop({ trim: true, type: String })
+  previousJustification?: string;
+
+  @Prop({ type: Date, default: null })
+  previousResolvedAt?: Date | null;
+
+  @Prop({ required: true, type: Number, min: 1 })
+  reopenNumber: number;
+
+  @Prop({ required: true, type: Boolean, default: false })
+  escalatedToCentralHead: boolean;
+
+  @Prop({ default: Date.now, type: Date })
+  reopenedAt: Date;
 }
 
 @Schema({ _id: false })
@@ -158,6 +213,13 @@ export class Ticket {
   @Prop({ type: TicketResolution, default: () => ({}) })
   resolution?: TicketResolution;
 
+  // Student Reopen Audit Trail (Two-Step Closure + Reopen Cap)
+  @Prop({ type: Number, default: 0, min: 0 })
+  reopenCount: number;
+
+  @Prop({ type: [TicketReopenEntry], default: [] })
+  reopenHistory: TicketReopenEntry[];
+
   // Lifecycle Timeline History
   @Prop({ type: [TicketTimelineEntry], default: [] })
   timeline: TicketTimelineEntry[];
@@ -167,3 +229,5 @@ export const TicketSchema = SchemaFactory.createForClass(Ticket);
 TicketSchema.index({ ticketNumber: 1 }, { unique: true });
 TicketSchema.index({ createdAt: -1, _id: -1 });
 TicketSchema.index({ 'routing.isEscalatedToPresident': 1, updatedAt: -1, _id: -1 });
+TicketSchema.index({ status: 1, 'resolution.confirmationDeadline': 1 });
+TicketSchema.index({ 'routing.isEscalatedToCentralHead': 1, updatedAt: -1 });

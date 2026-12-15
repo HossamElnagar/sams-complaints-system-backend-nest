@@ -58,6 +58,21 @@ export class TenancyScoper {
       return;
     }
 
+    if (user.role === AdminRole.CENTRAL_COMPLAINTS_HEAD) {
+      if (!ticket.routing?.isEscalatedToCentralHead) {
+        throw new ForbiddenException(
+          'الإدارة المركزية مخولة بالبت المباشر فقط في الشكاوى المصعدة إليها تلقائياً بعد تكرار إعادة الفتح',
+        );
+      }
+      return;
+    }
+
+    if (ticket.routing?.isEscalatedToCentralHead) {
+      throw new ForbiddenException(
+        'تم تصعيد هذه الشكوى تلقائياً للإدارة المركزية بعد إعادة فتحها للمرة الثانية ولا يمكن البت فيها من الفرع حالياً',
+      );
+    }
+
     if (user.role === AdminRole.BRANCH_DEAN) {
       const assignedBranch = ticket.routing?.assignedBranchId?.toString();
       if (!assignedBranch || assignedBranch !== user.branchId) {

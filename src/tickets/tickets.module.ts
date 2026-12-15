@@ -3,6 +3,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { Ticket, TicketSchema } from './schemas/ticket.schema.js';
 import { TicketsController } from './tickets.controller.js';
 import { TicketsService } from './tickets.service.js';
+import { TicketAutoCloseService } from './ticket-auto-close.service.js';
 import { OutboxModule } from '../outbox/outbox.module.js';
 
 @Module({
@@ -11,7 +12,7 @@ import { OutboxModule } from '../outbox/outbox.module.js';
     OutboxModule,
   ],
   controllers: [TicketsController],
-  providers: [TicketsService],
-  exports: [TicketsService, MongooseModule],
+  providers: [TicketsService, TicketAutoCloseService],
+  exports: [TicketsService, TicketAutoCloseService, MongooseModule],
 })
 export class TicketsModule {}
