@@ -17,7 +17,7 @@ export class AiBridgeService {
 
   constructor(private readonly configService: ConfigService) {
     this.summarizeUrl =
-      this.configService.get<string>('AI_SUMMARIZE_URL') || 'http://3.70.210.64:8000/';
+      this.configService.get<string>('AI_SUMMARIZE_URL') || 'http://127.0.0.1:8000/summarize';
     this.classifyRouteUrl =
       this.configService.get<string>('AI_CLASSIFY_ROUTE_URL') ||
       'http://127.0.0.1:8002/classify-route';
