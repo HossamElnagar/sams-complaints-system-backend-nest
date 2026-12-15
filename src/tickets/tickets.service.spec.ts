@@ -1,9 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, HttpException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { TicketsService } from './tickets.service.js';
-import { Ticket, TicketStatus } from './schemas/ticket.schema.js';
+import { ClosureType, Ticket, TicketPriority, TicketStatus } from './schemas/ticket.schema.js';
 import { OutboxService } from '../outbox/outbox.service.js';
 import { AdminRole } from '../admins/enums/admin-role.enum.js';
 import { AuthenticatedUser } from '../common/scopers/tenancy.scoper.js';
@@ -14,13 +14,19 @@ describe('TicketsService', () => {
   const mockTicketInstance = {
     _id: new Types.ObjectId(),
     ticketNumber: 'TCK-M3TEST123',
+    studentName: 'أحمد محمود',
+    studentEmail: 'ahmed@sams.edu.eg',
+    studentPhone: '+201012345678',
     subject: 'موضوع الشكوى',
     description: 'تفاصيل الشكوى',
     category: 'أكاديمي',
+    priority: TicketPriority.Medium,
     status: TicketStatus.Open,
-    routing: { isEscalatedToPresident: false },
+    routing: { isEscalatedToPresident: false } as any,
     timeline: [] as any[],
     resolution: {} as any,
+    reopenCount: 0,
+    reopenHistory: [] as any[],
     branchId: undefined as any,
     save: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
       return Promise.resolve(this);
@@ -42,39 +48,48 @@ describe('TicketsService', () => {
   };
   mockPopulate.mockReturnValue(mockQueryChain);
 
-  const mockTicketModel = {
-    new: vi.fn(),
-    find: vi.fn().mockReturnValue(mockQueryChain),
-    findOne: vi.fn().mockReturnValue({
-      populate: vi.fn().mockReturnValue({
-        populate: vi.fn().mockReturnValue({
-          populate: vi.fn().mockReturnValue({
-            exec: vi.fn().mockResolvedValue(mockTicketInstance),
-          }),
-        }),
-      }),
-    }),
-    findById: vi.fn().mockReturnValue({
-      populate: vi.fn().mockReturnValue({
-        populate: vi.fn().mockReturnValue({
-          populate: vi.fn().mockReturnValue({
-            populate: vi.fn().mockReturnValue({
-              exec: vi.fn().mockResolvedValue(mockTicketInstance),
-            }),
-          }),
-        }),
-      }),
-      exec: vi.fn().mockResolvedValue(mockTicketInstance),
-    }),
+  const mockFindOneExec = vi.fn().mockResolvedValue(mockTicketInstance);
+  const mockFindOneChain: any = {
+    populate: vi.fn(),
+    exec: mockFindOneExec,
   };
+  mockFindOneChain.populate.mockReturnValue(mockFindOneChain);
+
+  const mockFindByIdChain: any = {
+    populate: vi.fn(),
+    exec: vi.fn().mockResolvedValue(mockTicketInstance),
+  };
+  mockFindByIdChain.populate.mockReturnValue(mockFindByIdChain);
+
+  const mockTicketModel = Object.assign(
+    vi.fn(function (this: Record<string, unknown>, data: Record<string, unknown>) {
+      return { ...mockTicketInstance, ...data };
+    }),
+    {
+      find: vi.fn().mockReturnValue(mockQueryChain),
+      findOne: vi.fn().mockReturnValue(mockFindOneChain),
+      findById: vi.fn().mockReturnValue(mockFindByIdChain),
+    },
+  );
 
   const mockOutboxService = {
-    persistTicketWithJobs: vi.fn().mockResolvedValue(mockTicketInstance),
+    persistTicketWithJobs: vi.fn().mockImplementation((ticket: any) => Promise.resolve(ticket)),
   };
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    mockTicketInstance.priority = TicketPriority.Medium;
+    mockTicketInstance.status = TicketStatus.Open;
+    mockTicketInstance.routing = { isEscalatedToPresident: false };
+    mockTicketInstance.resolution = {};
+    mockTicketInstance.reopenCount = 0;
+    mockTicketInstance.reopenHistory = [];
+    mockTicketInstance.timeline = [];
     mockPopulate.mockReturnValue(mockQueryChain);
+    mockFindOneChain.populate.mockReturnValue(mockFindOneChain);
+    mockFindByIdChain.populate.mockReturnValue(mockFindByIdChain);
+    mockFindOneExec.mockResolvedValue(mockTicketInstance);
+    mockFindByIdChain.exec.mockResolvedValue(mockTicketInstance);
     mockExec.mockResolvedValue([mockTicketInstance]);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -97,7 +112,22 @@ describe('TicketsService', () => {
     expect(service).toBeDefined();
   });
 
-  it('Central Complaints Head should dispatch ticket to branch and department', async () => {
+  it('create should always enforce Medium priority regardless of student payload', async () => {
+    const created = await service.create({
+      studentName: 'أحمد محمود حسن',
+      studentEmail: 'ahmed@sams.edu.eg',
+      studentPhone: '+201012345678',
+      subject: 'طلب مراجعة نتيجة مادة',
+      description: 'أرجو مراجعة رصد درجات امتحان نهاية الفصل الدراسي',
+      priority: TicketPriority.Urgent,
+    } as any);
+
+    expect(created.priority).toBe(TicketPriority.Medium);
+    expect(created.status).toBe(TicketStatus.Open);
+    expect(mockOutboxService.persistTicketWithJobs).toHaveBeenCalledTimes(1);
+  });
+
+  it('Central Complaints Head should dispatch ticket to branch and department and set official priority', async () => {
     const centralHead: AuthenticatedUser = {
       userId: new Types.ObjectId().toString(),
       email: 'head@academy.edu',
@@ -112,18 +142,21 @@ describe('TicketsService', () => {
       {
         assignedBranchId: targetBranch,
         assignedDepartmentId: targetDept,
+        priority: TicketPriority.Urgent,
         dispatchNote: 'توجيه للمتابعة العاجلة',
       },
       centralHead,
     );
 
     expect(updated.status).toBe(TicketStatus.InProgress);
+    expect(updated.priority).toBe(TicketPriority.Urgent);
     expect(updated.routing?.assignedBranchId?.toString()).toBe(targetBranch);
     expect(updated.routing?.assignedDepartmentId?.toString()).toBe(targetDept);
+    expect(updated.timeline[0]?.note).toContain('الأولوية المعتمدة: عاجلة');
     expect(updated.save).toHaveBeenCalled();
   });
 
-  it('Central Complaints Head should escalate ticket to President Office', async () => {
+  it('Central Complaints Head should escalate ticket to President Office and set official priority', async () => {
     const centralHead: AuthenticatedUser = {
       userId: new Types.ObjectId().toString(),
       email: 'head@academy.edu',
@@ -135,13 +168,36 @@ describe('TicketsService', () => {
       {
         isEscalatedToPresident: true,
         escalationReason: 'قضية سيادية تستوجب قرار رئيس الأكاديمية مباشرة',
+        priority: TicketPriority.High,
       },
       centralHead,
     );
 
     expect(updated.status).toBe(TicketStatus.InProgress);
+    expect(updated.priority).toBe(TicketPriority.High);
     expect(updated.routing?.isEscalatedToPresident).toBe(true);
     expect(updated.routing?.escalationReason).toContain('قضية سيادية');
+    expect(updated.timeline[0]?.note).toContain('الأولوية المعتمدة: عالية');
+  });
+
+  it('dispatch should reject invalid priority values', async () => {
+    const centralHead: AuthenticatedUser = {
+      userId: new Types.ObjectId().toString(),
+      email: 'head@academy.edu',
+      role: AdminRole.CENTRAL_COMPLAINTS_HEAD,
+    };
+
+    await expect(
+      service.dispatch(
+        mockTicketInstance._id.toString(),
+        {
+          assignedBranchId: new Types.ObjectId().toString(),
+          assignedDepartmentId: new Types.ObjectId().toString(),
+          priority: 'طارئة جداً' as any,
+        },
+        centralHead,
+      ),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('Staff resolution should succeed when user belongs to assigned branch and department', async () => {
@@ -174,10 +230,177 @@ describe('TicketsService', () => {
     expect(resolved.status).toBe(TicketStatus.Resolved);
     expect(resolved.resolution?.justification).toContain('تمت مراجعة كراسة الإجابة');
     expect(resolved.resolution?.resolvedBy?.toString()).toBe(staffUser.userId);
+    expect(resolved.resolution?.confirmationDeadline).toBeInstanceOf(Date);
     expect(mockTicketInstance.populate).toHaveBeenCalledWith(
       'resolution.resolvedBy',
       'fullName email role',
     );
+  });
+
+  describe('Two-Step Closure, Student Verification & Reopen Cap', () => {
+    it('findOneByStudent masks student PII and lazily auto-closes expired confirmation windows', async () => {
+      mockTicketInstance.status = TicketStatus.Resolved;
+      mockTicketInstance.resolution = {
+        justification: 'تمت المعالجة بالكامل',
+        resolvedAt: new Date(Date.now() - 80 * 60 * 60 * 1000),
+        confirmationDeadline: new Date(Date.now() - 1000),
+      };
+
+      const view = await service.findOneByStudent('TCK-M3TEST123');
+
+      expect(view.status).toBe(TicketStatus.Closed);
+      expect(view.resolution?.closureType).toBe(ClosureType.AutoClosed);
+      expect(view.studentPhone).toBeUndefined();
+      expect(view.studentEmail).toBeUndefined();
+      expect(view.verificationHints?.maskedPhone).not.toContain('5678');
+      expect(view.verificationHints?.maskedEmail).toContain('a***@');
+    });
+
+    it('confirmResolution closes ticket with 1-5 star rating when verified via last 4 phone digits (including Arabic numerals)', async () => {
+      mockTicketInstance.status = TicketStatus.Resolved;
+      mockTicketInstance.resolution = {
+        justification: 'تم حل المشكلة',
+        resolvedAt: new Date(),
+        confirmationDeadline: new Date(Date.now() + 72 * 60 * 60 * 1000),
+      };
+
+      const res = await service.confirmResolution({
+        ticketNumber: 'TCK-M3TEST123',
+        verification: '٥٦٧٨', // Arabic-Indic numerals for 5678
+        rating: 5,
+        feedback: 'خدمة ممتازة وسريعة',
+      });
+
+      expect(res.ticket.status).toBe(TicketStatus.Closed);
+      expect(res.ticket.resolution?.closureType).toBe(ClosureType.StudentConfirmed);
+      expect(res.ticket.resolution?.studentRating).toBe(5);
+      expect(res.ticket.resolution?.studentFeedback).toBe('خدمة ممتازة وسريعة');
+    });
+
+    it('confirmResolution verifies via registered email and rejects mismatched verification', async () => {
+      mockTicketInstance.status = TicketStatus.Resolved;
+      mockTicketInstance.resolution = {
+        justification: 'تم حل المشكلة',
+        resolvedAt: new Date(),
+        confirmationDeadline: new Date(Date.now() + 72 * 60 * 60 * 1000),
+      };
+
+      await expect(
+        service.confirmResolution({
+          ticketNumber: 'TCK-M3TEST123',
+          verification: '0000',
+          rating: 4,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      const res = await service.confirmResolution({
+        ticketNumber: 'TCK-M3TEST123',
+        verification: 'AHMED@SAMS.EDU.EG',
+        rating: 4,
+      });
+      expect(res.ticket.status).toBe(TicketStatus.Closed);
+      expect(res.ticket.resolution?.studentRating).toBe(4);
+    });
+
+    it('reopenTicket #1 returns Reopened with previousResolvedBy preserved for Branch Dean warning', async () => {
+      const staffId = new Types.ObjectId();
+      mockTicketInstance.status = TicketStatus.Resolved;
+      mockTicketInstance.reopenCount = 0;
+      mockTicketInstance.resolution = {
+        justification: 'تم اتخاذ اللازم',
+        resolvedBy: staffId,
+        resolvedAt: new Date(),
+        confirmationDeadline: new Date(Date.now() + 72 * 60 * 60 * 1000),
+      };
+
+      const res = await service.reopenTicket({
+        ticketNumber: 'TCK-M3TEST123',
+        verification: '5678',
+        reason: 'المشكلة لم يتم حلها فعلياً وما زالت الدرجة خاطئة على البوابة',
+      });
+
+      expect(res.reopenCount).toBe(1);
+      expect(res.escalatedToCentralHead).toBe(false);
+      expect(mockTicketInstance.status).toBe(TicketStatus.Reopened);
+      expect(mockTicketInstance.reopenHistory).toHaveLength(1);
+      expect(mockTicketInstance.reopenHistory[0].previousResolvedBy?.toString()).toBe(
+        staffId.toString(),
+      );
+      expect(mockTicketInstance.routing.isEscalatedToCentralHead).toBeFalsy();
+    });
+
+    it('reopenTicket #2 auto-escalates to Central Complaints Head and blocks a 3rd reopen', async () => {
+      const staffId = new Types.ObjectId();
+      mockTicketInstance.status = TicketStatus.Resolved;
+      mockTicketInstance.reopenCount = 1;
+      mockTicketInstance.reopenHistory = [
+        {
+          reopenNumber: 1,
+          reason: 'الاعتراض الأول على الإغلاق',
+          previousResolvedBy: staffId,
+          escalatedToCentralHead: false,
+          reopenedAt: new Date(),
+        },
+      ];
+      mockTicketInstance.resolution = {
+        justification: 'تمت المراجعة مرة أخرى',
+        resolvedBy: staffId,
+        resolvedAt: new Date(),
+        confirmationDeadline: new Date(Date.now() + 72 * 60 * 60 * 1000),
+      };
+
+      const res = await service.reopenTicket({
+        ticketNumber: 'TCK-M3TEST123',
+        verification: '5678',
+        reason: 'تم إغلاق الشكوى للمرة الثانية دون أي تغيير فعلي في الحساب',
+      });
+
+      expect(res.reopenCount).toBe(2);
+      expect(res.escalatedToCentralHead).toBe(true);
+      expect(mockTicketInstance.status).toBe(TicketStatus.Reopened);
+      expect(mockTicketInstance.routing.isEscalatedToCentralHead).toBe(true);
+      expect(mockTicketInstance.reopenHistory).toHaveLength(2);
+
+      // Simulate Central Head resolving it, then student attempting a 3rd reopen
+      mockTicketInstance.status = TicketStatus.Resolved;
+      mockTicketInstance.resolution.confirmationDeadline = new Date(Date.now() + 72 * 60 * 60 * 1000);
+
+      await expect(
+        service.reopenTicket({
+          ticketNumber: 'TCK-M3TEST123',
+          verification: '5678',
+          reason: 'محاولة ثالثة لإعادة فتح الشكوى بعد الحد الأقصى',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('reopenTicket enforces rate limiting after 5 failed verification attempts', async () => {
+      mockTicketInstance.ticketNumber = 'TCK-RATELIMIT';
+      mockTicketInstance.status = TicketStatus.Resolved;
+      mockTicketInstance.resolution = {
+        justification: 'تم الحل',
+        resolvedAt: new Date(),
+        confirmationDeadline: new Date(Date.now() + 72 * 60 * 60 * 1000),
+      };
+
+      for (let i = 0; i < 5; i++) {
+        await expect(
+          service.confirmResolution({
+            ticketNumber: 'TCK-RATELIMIT',
+            verification: '9999',
+            rating: 5,
+          }),
+        ).rejects.toThrow(ForbiddenException);
+      }
+
+      await expect(
+        service.confirmResolution({
+          ticketNumber: 'TCK-RATELIMIT',
+          verification: '5678',
+          rating: 5,
+        }),
+      ).rejects.toThrow(HttpException);
+    });
   });
 
   it('Staff resolution should fail if user does not belong to assigned branch or department', async () => {

@@ -69,4 +69,54 @@ describe('TenancyScoper', () => {
     };
     expect(() => TenancyScoper.getTicketQueryScope(user)).toThrow(ForbiddenException);
   });
+
+  it('CENTRAL_COMPLAINTS_HEAD can resolve only tickets auto-escalated to Central Head on 2nd reopen', () => {
+    const centralHead: AuthenticatedUser = {
+      userId: '7',
+      email: 'central.head@academy.edu',
+      role: AdminRole.CENTRAL_COMPLAINTS_HEAD,
+    };
+
+    expect(() =>
+      TenancyScoper.assertCanResolve(centralHead, {
+        routing: { isEscalatedToCentralHead: true },
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      TenancyScoper.assertCanResolve(centralHead, {
+        routing: { isEscalatedToCentralHead: false },
+      }),
+    ).toThrow(ForbiddenException);
+  });
+
+  it('BRANCH_DEAN and DEPARTMENT_STAFF cannot resolve a ticket auto-escalated to Central Head', () => {
+    const dean: AuthenticatedUser = {
+      userId: '8',
+      email: 'dean@academy.edu',
+      role: AdminRole.BRANCH_DEAN,
+      branchId,
+    };
+    const staff: AuthenticatedUser = {
+      userId: '9',
+      email: 'staff@academy.edu',
+      role: AdminRole.DEPARTMENT_STAFF,
+      branchId,
+      departmentId,
+    };
+    const centralEscalatedTicket = {
+      routing: {
+        assignedBranchId: new Types.ObjectId(branchId),
+        assignedDepartmentId: new Types.ObjectId(departmentId),
+        isEscalatedToCentralHead: true,
+      },
+    };
+
+    expect(() => TenancyScoper.assertCanResolve(dean, centralEscalatedTicket)).toThrow(
+      ForbiddenException,
+    );
+    expect(() => TenancyScoper.assertCanResolve(staff, centralEscalatedTicket)).toThrow(
+      ForbiddenException,
+    );
+  });
 });
