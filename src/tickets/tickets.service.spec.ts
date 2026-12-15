@@ -25,6 +25,9 @@ describe('TicketsService', () => {
     save: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
       return Promise.resolve(this);
     }),
+    populate: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
+      return Promise.resolve(this);
+    }),
   };
 
   const mockExec = vi.fn().mockResolvedValue([mockTicketInstance]);
@@ -55,7 +58,9 @@ describe('TicketsService', () => {
       populate: vi.fn().mockReturnValue({
         populate: vi.fn().mockReturnValue({
           populate: vi.fn().mockReturnValue({
-            exec: vi.fn().mockResolvedValue(mockTicketInstance),
+            populate: vi.fn().mockReturnValue({
+              exec: vi.fn().mockResolvedValue(mockTicketInstance),
+            }),
           }),
         }),
       }),
@@ -168,6 +173,11 @@ describe('TicketsService', () => {
 
     expect(resolved.status).toBe(TicketStatus.Resolved);
     expect(resolved.resolution?.justification).toContain('تمت مراجعة كراسة الإجابة');
+    expect(resolved.resolution?.resolvedBy?.toString()).toBe(staffUser.userId);
+    expect(mockTicketInstance.populate).toHaveBeenCalledWith(
+      'resolution.resolvedBy',
+      'fullName email role',
+    );
   });
 
   it('Staff resolution should fail if user does not belong to assigned branch or department', async () => {

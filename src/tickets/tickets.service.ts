@@ -144,7 +144,11 @@ export class TicketsService {
       timestamp: now,
     });
 
-    return ticket.save();
+    const saved = await ticket.save();
+    if (typeof (saved as any).populate === 'function') {
+      await saved.populate('resolution.resolvedBy', 'fullName email role');
+    }
+    return saved;
   }
 
   /**
@@ -225,6 +229,7 @@ async findScoped(
     .populate('branchId', 'name code')
     .populate('routing.assignedBranchId', 'name code')
     .populate('routing.assignedDepartmentId', 'name code')
+    .populate('resolution.resolvedBy', 'fullName email role')
     .sort(sortOrder)
     .limit(safeLimit + 1)
     .exec();
@@ -283,6 +288,7 @@ async findScoped(
       .populate('branchId', 'name code')
       .populate('routing.assignedBranchId', 'name code')
       .populate('routing.assignedDepartmentId', 'name code')
+      .populate('resolution.resolvedBy', 'fullName email role')
       .exec();
 
     if (!ticket) {
