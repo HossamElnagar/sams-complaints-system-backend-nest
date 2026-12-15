@@ -1,4 +1,5 @@
-import { IsBoolean, IsMongoId, IsOptional, IsString, MinLength, ValidateIf } from 'class-validator';
+import { IsBoolean, IsEnum, IsMongoId, IsOptional, IsString, MinLength, ValidateIf } from 'class-validator';
+import { TicketPriority } from '../schemas/ticket.schema.js';
 
 export class DispatchTicketDto {
   @ValidateIf((o) => !o.isEscalatedToPresident)
@@ -21,4 +22,8 @@ export class DispatchTicketDto {
   @IsOptional()
   @IsString({ message: 'ملاحظة التوجيه يجب أن تكون نصاً' })
   dispatchNote?: string;
+
+  @IsOptional()
+  @IsEnum(TicketPriority, { message: 'أولوية الشكوى غير صالحة' })
+  priority?: TicketPriority;
 }
