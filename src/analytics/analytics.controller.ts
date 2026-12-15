@@ -31,6 +31,11 @@ export class AnalyticsController {
     return this.analyticsService.getBranchBreakdown();
   }
 
+  @Get('staff-reopen')
+  async getStaffReopenRates() {
+    return this.analyticsService.getStaffReopenRates();
+  }
+
   @Get('categories')
   async getCategoryBreakdown() {
     return this.analyticsService.getCategoryBreakdown();

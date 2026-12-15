@@ -3,14 +3,17 @@ import { BadRequestException } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Types } from 'mongoose';
 import { AnalyticsService } from './analytics.service.js';
-import { Ticket } from '../tickets/schemas/ticket.schema.js';
+import { ClosureType, Ticket } from '../tickets/schemas/ticket.schema.js';
 import { Branch } from '../branches/schemas/branch.schema.js';
+import { Admin } from '../admins/schemas/admin.schema.js';
 
 describe('AnalyticsService', () => {
   let service: AnalyticsService;
 
   const branchId1 = new Types.ObjectId();
   const branchId2 = new Types.ObjectId();
+  const staffId1 = new Types.ObjectId();
+  const staffId2 = new Types.ObjectId();
 
   const mockBranchList = [
     { _id: branchId1, name: 'فرع القاهرة', code: 'CAI', isActive: true },
@@ -27,6 +30,10 @@ describe('AnalyticsService', () => {
     find: vi.fn(),
   };
 
+  const mockAdminModel = {
+    find: vi.fn(),
+  };
+
   beforeEach(async () => {
     vi.clearAllMocks();
 
@@ -36,11 +43,33 @@ describe('AnalyticsService', () => {
       }),
     });
 
+    mockAdminModel.find.mockReturnValue({
+      populate: vi.fn().mockReturnValue({
+        exec: vi.fn().mockResolvedValue([
+          {
+            _id: staffId1,
+            fullName: 'أ/ سلمى حسام الدين',
+            email: 'staff.cairo@academy.edu',
+            role: 'DEPARTMENT_STAFF',
+            branchId: { name: 'القاهرة', code: 'CAI' },
+          },
+          {
+            _id: staffId2,
+            fullName: 'أ/ كريم محمد الشناوي',
+            email: 'staff.alex@academy.edu',
+            role: 'DEPARTMENT_STAFF',
+            branchId: { name: 'الإسكندرية', code: 'ALX' },
+          },
+        ]),
+      }),
+    });
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AnalyticsService,
         { provide: getModelToken(Ticket.name), useValue: mockTicketModel },
         { provide: getModelToken(Branch.name), useValue: mockBranchModel },
+        { provide: getModelToken(Admin.name), useValue: mockAdminModel },
       ],
     }).compile();
 
@@ -52,33 +81,49 @@ describe('AnalyticsService', () => {
   });
 
   describe('getExecutiveSummary()', () => {
-    it('should aggregate and calculate executive KPIs accurately', async () => {
-      // Mock counts: total=10, open=3, inProgress=2, resolved=4, rejected=1, escalated=2
+    it('should aggregate and calculate executive KPIs including reopenRate and averageStudentRating', async () => {
+      // Order: total, open, inProgress, pendingConfirmation(Resolved), closed, reopened, everReopened, everResolved, centralEscalatedReopens, rejected, escalated
       mockTicketModel.countDocuments
         .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(10) }) // total
-        .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(3) })  // open
+        .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(2) })  // open
         .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(2) })  // inProgress
-        .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(4) })  // resolved
+        .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(1) })  // pendingConfirmation
+        .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(3) })  // closed
+        .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(1) })  // reopened
+        .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(1) })  // everReopened
+        .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(5) })  // everResolved
+        .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(1) })  // centralEscalatedReopens
         .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(1) })  // rejected
         .mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(2) }); // escalated
 
-      mockTicketModel.aggregate.mockReturnValue({
-        exec: vi.fn().mockResolvedValue([{ _id: null, avgHours: 24.5 }]),
-      });
+      mockTicketModel.aggregate
+        .mockReturnValueOnce({
+          exec: vi.fn().mockResolvedValue([{ _id: null, avgHours: 24.5 }]),
+        })
+        .mockReturnValueOnce({
+          exec: vi.fn().mockResolvedValue([{ _id: null, avgRating: 4.5, ratedCount: 2 }]),
+        });
 
       const summary = await service.getExecutiveSummary();
 
       expect(summary.totalTickets).toBe(10);
-      expect(summary.openTickets).toBe(3);
+      expect(summary.openTickets).toBe(2);
       expect(summary.inProgressTickets).toBe(2);
-      expect(summary.resolvedTickets).toBe(4);
+      expect(summary.resolvedTickets).toBe(4); // 1 pendingConfirmation + 3 closed
+      expect(summary.pendingConfirmationTickets).toBe(1);
+      expect(summary.closedTickets).toBe(3);
+      expect(summary.reopenedTickets).toBe(1);
+      expect(summary.everReopenedTickets).toBe(1);
+      expect(summary.reopenRate).toBe(20); // 1 / 5 * 100
       expect(summary.rejectedTickets).toBe(1);
       expect(summary.escalatedCount).toBe(2);
       expect(summary.resolutionRate).toBe(40); // 4 / 10 * 100
       expect(summary.averageResolutionHours).toBe(24.5);
+      expect(summary.averageStudentRating).toBe(4.5);
+      expect(summary.ratedTicketsCount).toBe(2);
     });
 
-    it('should return 0 resolutionRate when totalTickets is 0', async () => {
+    it('should return 0 resolutionRate and reopenRate when totalTickets is 0', async () => {
       mockTicketModel.countDocuments.mockReturnValue({
         exec: vi.fn().mockResolvedValue(0),
       });
@@ -89,19 +134,25 @@ describe('AnalyticsService', () => {
       const summary = await service.getExecutiveSummary();
       expect(summary.totalTickets).toBe(0);
       expect(summary.resolutionRate).toBe(0);
+      expect(summary.reopenRate).toBe(0);
       expect(summary.averageResolutionHours).toBe(0);
+      expect(summary.averageStudentRating).toBeNull();
     });
   });
 
   describe('getBranchBreakdown()', () => {
-    it('should return branch breakdown with resolution rate per branch', async () => {
+    it('should return branch breakdown with resolutionRate and reopenRate per branch', async () => {
       mockTicketModel.aggregate.mockReturnValue({
         exec: vi.fn().mockResolvedValue([
           {
             _id: branchId1,
             total: 10,
             resolved: 8,
-            inProgress: 2,
+            closed: 6,
+            inProgress: 1,
+            reopened: 1,
+            everReopened: 2,
+            everResolved: 8,
             escalated: 1,
           },
         ]),
@@ -115,11 +166,46 @@ describe('AnalyticsService', () => {
       expect(cairo?.total).toBe(10);
       expect(cairo?.resolved).toBe(8);
       expect(cairo?.resolutionRate).toBe(80);
+      expect(cairo?.reopenRate).toBe(25); // 2 / 8 * 100
 
       const alex = result.find((b) => b.code === 'ALX');
       expect(alex).toBeDefined();
       expect(alex?.total).toBe(0);
       expect(alex?.resolutionRate).toBe(0);
+      expect(alex?.reopenRate).toBe(0);
+    });
+  });
+
+  describe('getStaffReopenRates()', () => {
+    it('should calculate per-staff reopen rate sorted from highest fake-closure risk to lowest', async () => {
+      mockTicketModel.aggregate
+        .mockReturnValueOnce({
+          exec: vi.fn().mockResolvedValue([
+            { _id: staffId1, confirmedOrActiveResolutions: 3, ratingSum: 14, ratedCount: 3 },
+            { _id: staffId2, confirmedOrActiveResolutions: 1, ratingSum: 0, ratedCount: 0 },
+          ]),
+        })
+        .mockReturnValueOnce({
+          exec: vi.fn().mockResolvedValue([
+            { _id: staffId1, reopenedCount: 1 },
+            { _id: staffId2, reopenedCount: 3 },
+          ]),
+        });
+
+      const result = await service.getStaffReopenRates();
+
+      expect(result).toHaveLength(2);
+      // staffId2: 3 reopened / (1 + 3) total = 75% (first!)
+      expect(result[0].staffId).toBe(staffId2.toString());
+      expect(result[0].reopenRate).toBe(75);
+      expect(result[0].reopenedCount).toBe(3);
+      expect(result[0].totalResolutions).toBe(4);
+
+      // staffId1: 1 reopened / (3 + 1) total = 25%, avgRating = 4.7
+      expect(result[1].staffId).toBe(staffId1.toString());
+      expect(result[1].reopenRate).toBe(25);
+      expect(result[1].averageRating).toBe(4.7);
+      expect(result[1].branchName).toBe('القاهرة');
     });
   });
 
@@ -239,7 +325,10 @@ describe('AnalyticsService', () => {
           resolution: {
             justification: 'تمت معالجة الطلب بالكامل',
             resolvedAt: new Date('2026-11-02'),
+            closureType: ClosureType.StudentConfirmed,
+            studentRating: 5,
           },
+          reopenCount: 1,
         },
       ];
 
@@ -260,9 +349,12 @@ describe('AnalyticsService', () => {
       // Check UTF-8 BOM
       expect(csv.startsWith('\uFEFF')).toBe(true);
       expect(csv).toContain('رقم الشكوى');
+      expect(csv).toContain('عدد مرات إعادة الفتح');
       expect(csv).toContain('TCK-001');
       expect(csv).toContain('أحمد محمود');
       expect(csv).toContain('تمت معالجة الطلب بالكامل');
+      expect(csv).toContain('تأكيد الطالب');
+      expect(csv).toContain('5/5');
     });
   });
 });

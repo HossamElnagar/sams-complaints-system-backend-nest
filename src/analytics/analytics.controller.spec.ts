@@ -9,6 +9,7 @@ describe('AnalyticsController', () => {
   const mockAnalyticsService = {
     getExecutiveSummary: vi.fn(),
     getBranchBreakdown: vi.fn(),
+    getStaffReopenRates: vi.fn(),
     getCategoryBreakdown: vi.fn(),
     getRecentEscalations: vi.fn(),
     generateCsvReport: vi.fn(),
@@ -56,7 +57,7 @@ describe('AnalyticsController', () => {
   describe('GET /analytics/branches', () => {
     it('should return branch breakdown list', async () => {
       const mockBranches = [
-        { branchId: '1', name: 'فرع القاهرة', code: 'CAI', total: 30, resolved: 25, inProgress: 5, escalated: 1, resolutionRate: 83 },
+        { branchId: '1', name: 'فرع القاهرة', code: 'CAI', total: 30, resolved: 25, closed: 20, inProgress: 5, reopened: 1, everReopened: 2, escalated: 1, resolutionRate: 83, reopenRate: 8 },
       ];
       mockAnalyticsService.getBranchBreakdown.mockResolvedValue(mockBranches);
 
@@ -64,6 +65,33 @@ describe('AnalyticsController', () => {
       expect(analyticsService.getBranchBreakdown).toHaveBeenCalledOnce();
       expect(result).toHaveLength(1);
       expect(result[0].code).toBe('CAI');
+      expect(result[0].reopenRate).toBe(8);
+    });
+  });
+
+  describe('GET /analytics/staff-reopen', () => {
+    it('should return per-staff reopen rates', async () => {
+      const mockStaff = [
+        {
+          staffId: 's1',
+          fullName: 'أ/ سلمى حسام الدين',
+          email: 'staff.cairo@academy.edu',
+          role: 'DEPARTMENT_STAFF',
+          branchName: 'القاهرة',
+          totalResolutions: 5,
+          confirmedOrActiveResolutions: 4,
+          reopenedCount: 1,
+          reopenRate: 20,
+          averageRating: 4.5,
+          ratedCount: 2,
+        },
+      ];
+      mockAnalyticsService.getStaffReopenRates.mockResolvedValue(mockStaff);
+
+      const result = await controller.getStaffReopenRates();
+      expect(analyticsService.getStaffReopenRates).toHaveBeenCalledOnce();
+      expect(result).toHaveLength(1);
+      expect(result[0].reopenRate).toBe(20);
     });
   });
 
