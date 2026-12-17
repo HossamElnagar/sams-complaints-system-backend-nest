@@ -4,6 +4,7 @@ import { AnalyticsService } from './analytics.service.js';
 import { AnalyticsController } from './analytics.controller.js';
 import { Ticket, TicketSchema } from '../tickets/schemas/ticket.schema.js';
 import { Branch, BranchSchema } from '../branches/schemas/branch.schema.js';
+import { Department, DepartmentSchema } from '../departments/schemas/department.schema.js';
 import { Admin, AdminSchema } from '../admins/schemas/admin.schema.js';
 
 @Module({
@@ -11,6 +12,7 @@ import { Admin, AdminSchema } from '../admins/schemas/admin.schema.js';
     MongooseModule.forFeature([
       { name: Ticket.name, schema: TicketSchema },
       { name: Branch.name, schema: BranchSchema },
+      { name: Department.name, schema: DepartmentSchema },
       { name: Admin.name, schema: AdminSchema },
     ]),
   ],

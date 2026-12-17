@@ -1,6 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AnalyticsController } from './analytics.controller.js';
 import { AnalyticsService } from './analytics.service.js';
+import { ROLES_KEY } from '../auth/decorators/roles.decorator.js';
+import { AdminRole } from '../admins/enums/admin-role.enum.js';
 
 describe('AnalyticsController', () => {
   let controller: AnalyticsController;
@@ -9,6 +11,7 @@ describe('AnalyticsController', () => {
   const mockAnalyticsService = {
     getExecutiveSummary: vi.fn(),
     getBranchBreakdown: vi.fn(),
+    getBranchScorecard: vi.fn(),
     getStaffReopenRates: vi.fn(),
     getCategoryBreakdown: vi.fn(),
     getRecentEscalations: vi.fn(),
@@ -61,11 +64,30 @@ describe('AnalyticsController', () => {
       ];
       mockAnalyticsService.getBranchBreakdown.mockResolvedValue(mockBranches);
 
-      const result = await controller.getBranchBreakdown();
-      expect(analyticsService.getBranchBreakdown).toHaveBeenCalledOnce();
+      const result = await controller.getBranchBreakdown('30d');
+      expect(analyticsService.getBranchBreakdown).toHaveBeenCalledWith('30d');
       expect(result).toHaveLength(1);
       expect(result[0].code).toBe('CAI');
       expect(result[0].reopenRate).toBe(8);
+    });
+  });
+
+  describe('GET /analytics/branches/:branchId', () => {
+    it('should forward branchId, authenticated user, and range to getBranchScorecard', async () => {
+      const mockScorecard = {
+        range: '30d',
+        branch: { branchId: 'b1', name: 'القاهرة', code: 'CAI' },
+        kpis: { total: 12, overdueCount: 1, resolutionRate: 75 },
+        departmentBreakdown: [],
+        categoryBreakdown: [],
+        stalledTickets: [],
+      };
+      mockAnalyticsService.getBranchScorecard.mockResolvedValue(mockScorecard);
+      const mockReq = { user: { userId: 'u1', role: 'BRANCH_DEAN', branchId: 'b1' } };
+
+      const result = await controller.getBranchScorecard('b1', mockReq, '30d');
+      expect(analyticsService.getBranchScorecard).toHaveBeenCalledWith('b1', mockReq.user, '30d');
+      expect(result.branch.code).toBe('CAI');
     });
   });
 
@@ -140,6 +162,15 @@ describe('AnalyticsController', () => {
       await controller.getRecentEscalations('100', undefined);
       expect(analyticsService.getRecentEscalations).toHaveBeenCalledWith(20, undefined);
     });
+
+    it('should restrict /analytics/escalations strictly to ACADEMY_PRESIDENT (excluding CENTRAL_COMPLAINTS_HEAD)', () => {
+      const roles = Reflect.getMetadata(
+        ROLES_KEY,
+        AnalyticsController.prototype.getRecentEscalations,
+      );
+      expect(roles).toEqual([AdminRole.ACADEMY_PRESIDENT]);
+      expect(roles).not.toContain(AdminRole.CENTRAL_COMPLAINTS_HEAD);
+    });
   });
 
   describe('GET /analytics/export/csv', () => {
@@ -155,6 +186,7 @@ describe('AnalyticsController', () => {
 
       await controller.exportCsv(mockResponse);
 
+      expect(analyticsService.generateCsvReport).toHaveBeenCalledWith(undefined, false);
       expect(mockResponse.setHeader).toHaveBeenCalledWith('Content-Type', 'text/csv; charset=utf-8');
       expect(mockResponse.setHeader).toHaveBeenCalledWith(
         'Content-Disposition',
@@ -162,6 +194,21 @@ describe('AnalyticsController', () => {
       );
       expect(mockResponse.status).toHaveBeenCalledWith(200);
       expect(mockResponse.send).toHaveBeenCalledWith(mockCsv);
+    });
+
+    it('should exclude presidential escalations from CSV export for CENTRAL_COMPLAINTS_HEAD', async () => {
+      mockAnalyticsService.generateCsvReport.mockResolvedValue('\uFEFFcsv');
+      const mockResponse: any = {
+        setHeader: vi.fn(),
+        status: vi.fn().mockReturnThis(),
+        send: vi.fn(),
+      };
+
+      await controller.exportCsv(mockResponse, '30d', {
+        user: { userId: 'u-central', role: AdminRole.CENTRAL_COMPLAINTS_HEAD },
+      });
+
+      expect(analyticsService.generateCsvReport).toHaveBeenCalledWith('30d', true);
     });
   });
 });

@@ -103,4 +103,26 @@ export class TenancyScoper {
     }
     throw new ForbiddenException('رئيسة الإدارة المركزية فقط تملك صلاحية توجيه الشكاوى أو تصعيدها');
   }
+
+  /**
+   * Asserts whether the authenticated user can inspect analytics for a specific branch.
+   * President & Central Complaints Head can view any branch; Branch Dean can view strictly their own branch.
+   */
+  static assertCanViewBranchAnalytics(user: AuthenticatedUser, targetBranchId: string): void {
+    if (
+      user.role === AdminRole.ACADEMY_PRESIDENT ||
+      user.role === AdminRole.CENTRAL_COMPLAINTS_HEAD
+    ) {
+      return;
+    }
+
+    if (user.role === AdminRole.BRANCH_DEAN) {
+      if (!user.branchId || user.branchId.toString() !== targetBranchId.toString()) {
+        throw new ForbiddenException('لا تملك صلاحية الاطلاع على مؤشرات أداء فرع آخر');
+      }
+      return;
+    }
+
+    throw new ForbiddenException('غير مصرح لك بالاطلاع على مؤشرات أداء الفروع');
+  }
 }

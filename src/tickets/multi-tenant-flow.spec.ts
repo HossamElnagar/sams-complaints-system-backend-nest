@@ -169,13 +169,31 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
       let resultData: any[] = [];
       const hasAvg = pipeline.some((p) => p.$group && p.$group.avgHours);
       const hasAvgRating = pipeline.some((p) => p.$group && p.$group.avgRating);
+      const hasSlaOverview = pipeline.some((p) => p.$group && p.$group.overdueTickets);
       if (hasAvg) {
         resultData = [{ _id: null, avgHours: 18.5 }];
       } else if (hasAvgRating) {
         resultData = [{ _id: null, avgRating: 5, ratedCount: 1 }];
+      } else if (hasSlaOverview) {
+        resultData = [{ _id: null, overdueTickets: 0, withinSlaCount: 1, resolvedWithTsCount: 1 }];
       } else if (pipeline.some((p) => p.$group && p.$group.everReopened)) {
         resultData = [
-          { _id: branchCairoId, total: 2, resolved: 1, closed: 0, inProgress: 1, reopened: 0, everReopened: 0, everResolved: 1, escalated: 0 },
+          {
+            _id: branchCairoId,
+            total: 2,
+            resolved: 1,
+            closed: 0,
+            inProgress: 1,
+            reopened: 0,
+            rejected: 0,
+            overdueCount: 0,
+            everReopened: 0,
+            everResolved: 1,
+            escalated: 0,
+            responseHoursSum: 12,
+            resolvedWithTsCount: 1,
+            withinSlaCount: 1,
+          },
         ];
       } else if (pipeline.some((p) => p.$group && p.$group._id === '$category')) {
         resultData = [
