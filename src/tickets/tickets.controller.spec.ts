@@ -42,6 +42,7 @@ describe('TicketsController', () => {
     findByBranch: vi.fn(),
     findOneById: vi.fn(),
     findScoped: vi.fn(),
+    getScopedStats: vi.fn(),
     dispatch: vi.fn(),
     resolve: vi.fn(),
   };
@@ -187,6 +188,26 @@ describe('TicketsController', () => {
       const res = await controller.reopenTicket(validDto);
       expect(ticketsService.reopenTicket).toHaveBeenCalledWith(validDto);
       expect(res.reopenCount).toBe(1);
+    });
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────
+  describe('GET /tickets/admin/scoped-stats (getScopedStats)', () => {
+    it('should return database-wide scoped status counts for the authenticated user', async () => {
+      const mockStats = {
+        total: 59,
+        open: 10,
+        inProgress: 20,
+        reopened: 5,
+        resolved: 20,
+        rejected: 4,
+      };
+      mockTicketsService.getScopedStats.mockResolvedValue(mockStats);
+      const req = makeCentralHeadReq();
+
+      const result = await controller.getScopedStats(req as any);
+      expect(ticketsService.getScopedStats).toHaveBeenCalledWith(req.user);
+      expect(result).toEqual(mockStats);
     });
   });
 

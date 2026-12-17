@@ -87,4 +87,46 @@ describe('TicketAutoCloseService', () => {
     expect(result.closedCount).toBe(0);
     expect(mockTicketModel.findOneAndUpdate).not.toHaveBeenCalled();
   });
+
+  it('should start and stop the background interval cleanly via lifecycle hooks and guard re-entrancy', async () => {
+    vi.useFakeTimers();
+    try {
+      mockTicketModel.find.mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          limit: vi.fn().mockReturnValue({
+            exec: vi.fn().mockResolvedValue([]),
+          }),
+        }),
+      });
+
+      service.onModuleInit();
+      // Calling startWorker twice is a safe no-op
+      service.startWorker();
+
+      // Advance 15 minutes so interval executes once
+      await vi.advanceTimersByTimeAsync(15 * 60 * 1000);
+      expect(mockTicketModel.find).toHaveBeenCalledTimes(1);
+
+      // Simulate error in scheduled cycle (must be caught and logged without crashing)
+      mockTicketModel.find.mockReturnValueOnce({
+        select: vi.fn().mockReturnValue({
+          limit: vi.fn().mockReturnValue({
+            exec: vi.fn().mockRejectedValue(new Error('transient db timeout')),
+          }),
+        }),
+      });
+      await vi.advanceTimersByTimeAsync(15 * 60 * 1000);
+      expect(mockTicketModel.find).toHaveBeenCalledTimes(2);
+
+      // Re-entrancy guard returns 0 while a cycle is already running
+      (service as any).isRunning = true;
+      const skipped = await service.runAutoCloseCycle();
+      expect(skipped.closedCount).toBe(0);
+      (service as any).isRunning = false;
+
+      service.onModuleDestroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

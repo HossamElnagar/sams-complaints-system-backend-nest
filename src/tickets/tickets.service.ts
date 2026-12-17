@@ -5,6 +5,7 @@ import {
   HttpStatus,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import * as crypto from 'crypto';
@@ -16,6 +17,8 @@ import {
   TicketPriority,
   TicketStatus,
 } from './schemas/ticket.schema.js';
+import { Admin, AdminDocument } from '../admins/schemas/admin.schema.js';
+import { AdminRole } from '../admins/enums/admin-role.enum.js';
 import { CreateTicketDto } from './dto/create-ticket.dto.js';
 import { DispatchTicketDto } from './dto/dispatch-ticket.dto.js';
 import { ResolveTicketDto } from './dto/resolve-ticket.dto.js';
@@ -37,7 +40,67 @@ export class TicketsService {
     @InjectModel(Ticket.name)
     private readonly ticketmodel: Model<TicketDocument>,
     private readonly outboxService: OutboxService,
+    @Optional()
+    @InjectModel(Admin.name)
+    private readonly adminModel?: Model<AdminDocument>,
   ) {}
+
+  private extractBranchIdString(ticket: any): string | null {
+    const candidate = ticket?.routing?.assignedBranchId ?? ticket?.branchId;
+    if (!candidate) return null;
+    if (typeof candidate === 'object' && candidate._id) {
+      return candidate._id.toString();
+    }
+    const str = candidate.toString();
+    return Types.ObjectId.isValid(str) ? str : null;
+  }
+
+  private async attachBranchDeans<T extends Record<string, any>>(tickets: T[]): Promise<T[]> {
+    if (!this.adminModel || tickets.length === 0) return tickets;
+
+    const branchIdSet = new Set<string>();
+    for (const t of tickets) {
+      const bid = this.extractBranchIdString(t);
+      if (bid) branchIdSet.add(bid);
+    }
+
+    if (branchIdSet.size === 0) return tickets;
+
+    const branchObjectIds = Array.from(branchIdSet).map((id) => new Types.ObjectId(id));
+    const deans = await this.adminModel
+      .find({
+        role: AdminRole.BRANCH_DEAN,
+        isActive: true,
+        branchId: { $in: branchObjectIds },
+      })
+      .select('fullName email role branchId')
+      .populate('branchId', 'name code')
+      .exec();
+
+    const deanByBranch = new Map<string, any>();
+    for (const dean of deans) {
+      const deanPlain: any =
+        typeof (dean as any).toObject === 'function' ? (dean as any).toObject() : { ...dean };
+      const bObj = deanPlain.branchId;
+      const bKey = bObj && typeof bObj === 'object' && bObj._id ? bObj._id.toString() : bObj?.toString();
+      if (bKey && !deanByBranch.has(bKey)) {
+        deanByBranch.set(bKey, {
+          _id: deanPlain._id,
+          fullName: deanPlain.fullName,
+          email: deanPlain.email,
+          role: deanPlain.role,
+          branchId: bObj ?? null,
+        });
+      }
+    }
+
+    return tickets.map((t) => {
+      const bid = this.extractBranchIdString(t);
+      const plain: any = typeof (t as any).toObject === 'function' ? (t as any).toObject() : { ...t };
+      plain.branchDean = bid ? deanByBranch.get(bid) ?? null : null;
+      return plain as T;
+    });
+  }
 
   private getConfirmationWindowHours(): number {
     const configured = Number(process.env.TICKET_CONFIRMATION_WINDOW_HOURS);
@@ -177,6 +240,7 @@ export class TicketsService {
     const maskedPhone = this.maskPhone(plain.studentPhone);
     delete plain.studentEmail;
     delete plain.studentPhone;
+    delete plain.aiAnalysis;
 
     const reopenCount = typeof plain.reopenCount === 'number' ? plain.reopenCount : 0;
 
@@ -400,22 +464,41 @@ export class TicketsService {
 
     const saved = await ticket.save();
     if (typeof (saved as any).populate === 'function') {
-      await saved.populate('resolution.resolvedBy', 'fullName email role');
-      await saved.populate('reopenHistory.previousResolvedBy', 'fullName email role');
+      await saved.populate({
+        path: 'resolution.resolvedBy',
+        select: 'fullName email role branchId',
+        populate: { path: 'branchId', select: 'name code' },
+      });
+      await saved.populate({
+        path: 'reopenHistory.previousResolvedBy',
+        select: 'fullName email role branchId',
+        populate: { path: 'branchId', select: 'name code' },
+      });
     }
     return saved;
   }
 
-  /**
-   * Two-Step Closure — Step 2A: Student confirms resolution and rates service (1–5 stars).
-   * Requires identity verification via last 4 phone digits OR registered email.
-   */
-  async confirmResolution(dto: ConfirmResolutionDto) {
-    const normalizedTicketNumber = (dto.ticketNumber || '').trim().toUpperCase();
-    if (!normalizedTicketNumber) {
-      throw new BadRequestException('يرجى تقديم رقم الشكوى');
-    }
+  private applyAdminTicketPopulates<T extends { populate: (...args: any[]) => T }>(query: T): T {
+    return query
+      .populate('branchId', 'name code')
+      .populate('routing.assignedBranchId', 'name code')
+      .populate('routing.assignedDepartmentId', 'name code')
+      .populate({
+        path: 'resolution.resolvedBy',
+        select: 'fullName email role branchId',
+        populate: { path: 'branchId', select: 'name code' },
+      })
+      .populate({
+        path: 'reopenHistory.previousResolvedBy',
+        select: 'fullName email role branchId',
+        populate: { path: 'branchId', select: 'name code' },
+      });
+  }
 
+  private async loadAndVerifyStudentTicket(
+    normalizedTicketNumber: string,
+    rawVerification: string,
+  ): Promise<TicketDocument> {
     this.checkVerificationRateLimit(normalizedTicketNumber);
 
     const ticket = await this.ticketmodel
@@ -430,7 +513,7 @@ export class TicketsService {
       throw new NotFoundException('الشكوى غير موجودة أو رمز الوصول غير صحيح');
     }
 
-    if (!this.verifyStudentOwnership(ticket, dto.verification)) {
+    if (!this.verifyStudentOwnership(ticket, rawVerification)) {
       this.recordFailedVerification(normalizedTicketNumber);
       throw new ForbiddenException(
         'بيانات التحقق غير مطابقة للبيانات المسجلة في الشكوى (يرجى إدخال آخر 4 أرقام من الهاتف أو البريد الإلكتروني المسجل)',
@@ -438,6 +521,20 @@ export class TicketsService {
     }
 
     this.verificationAttempts.delete(normalizedTicketNumber);
+    return ticket;
+  }
+
+  /**
+   * Two-Step Closure — Step 2A: Student confirms resolution and rates service (1–5 stars).
+   * Requires identity verification via last 4 phone digits OR registered email.
+   */
+  async confirmResolution(dto: ConfirmResolutionDto) {
+    const normalizedTicketNumber = (dto.ticketNumber || '').trim().toUpperCase();
+    if (!normalizedTicketNumber) {
+      throw new BadRequestException('يرجى تقديم رقم الشكوى');
+    }
+
+    const ticket = await this.loadAndVerifyStudentTicket(normalizedTicketNumber, dto.verification);
 
     await this.autoCloseIfExpired(ticket);
 
@@ -494,28 +591,7 @@ export class TicketsService {
       throw new BadRequestException('سبب إعادة الفتح إلزامي ويجب ألا يقل عن 15 حرفاً');
     }
 
-    this.checkVerificationRateLimit(normalizedTicketNumber);
-
-    const ticket = await this.ticketmodel
-      .findOne({ ticketNumber: normalizedTicketNumber })
-      .populate('branchId', 'name code')
-      .populate('routing.assignedBranchId', 'name code')
-      .populate('routing.assignedDepartmentId', 'name code')
-      .populate('resolution.resolvedBy', 'fullName role')
-      .exec();
-
-    if (!ticket) {
-      throw new NotFoundException('الشكوى غير موجودة أو رمز الوصول غير صحيح');
-    }
-
-    if (!this.verifyStudentOwnership(ticket, dto.verification)) {
-      this.recordFailedVerification(normalizedTicketNumber);
-      throw new ForbiddenException(
-        'بيانات التحقق غير مطابقة للبيانات المسجلة في الشكوى (يرجى إدخال آخر 4 أرقام من الهاتف أو البريد الإلكتروني المسجل)',
-      );
-    }
-
-    this.verificationAttempts.delete(normalizedTicketNumber);
+    const ticket = await this.loadAndVerifyStudentTicket(normalizedTicketNumber, dto.verification);
 
     const wasAutoClosed = await this.autoCloseIfExpired(ticket);
     if (wasAutoClosed) {
@@ -619,7 +695,11 @@ export class TicketsService {
 
     if (filters?.status === 'مصعدة للرئيس') {
       andConditions.push({ 'routing.isEscalatedToPresident': true });
-    } else if (filters?.status === 'تصعيد مركزي') {
+    } else if (
+      filters?.status === 'مصعدة مركزياً لتكرار الفتح' ||
+      filters?.status === 'مصعدة مركزيا لتكرار الفتح' ||
+      filters?.status === 'تصعيد مركزي'
+    ) {
       andConditions.push({ 'routing.isEscalatedToCentralHead': true });
     } else if (filters?.status) {
       andConditions.push({ status: filters.status });
@@ -680,24 +760,20 @@ export class TicketsService {
 
     const mongoQuery = andConditions.length === 1 ? andConditions[0] : { $and: andConditions };
 
-    const docs = await this.ticketmodel
-      .find(mongoQuery)
-      .populate('branchId', 'name code')
-      .populate('routing.assignedBranchId', 'name code')
-      .populate('routing.assignedDepartmentId', 'name code')
-      .populate('resolution.resolvedBy', 'fullName email role')
-      .populate('reopenHistory.previousResolvedBy', 'fullName email role')
+    const docs = await this.applyAdminTicketPopulates(this.ticketmodel.find(mongoQuery))
       .sort(sortOrder)
       .limit(safeLimit + 1)
       .exec();
 
     const hasMore = docs.length > safeLimit;
-    const items = hasMore ? docs.slice(0, safeLimit) : docs;
-    const lastItem = items.length > 0 ? items[items.length - 1] : null;
+    const slicedItems = hasMore ? docs.slice(0, safeLimit) : docs;
+    const lastItem = slicedItems.length > 0 ? slicedItems[slicedItems.length - 1] : null;
     const nextCursor =
       hasMore && lastItem
         ? `${new Date((lastItem as any).createdAt).toISOString()}|${lastItem._id.toString()}`
         : null;
+
+    const items = await this.attachBranchDeans(slicedItems);
 
     return {
       items,
@@ -705,6 +781,71 @@ export class TicketsService {
       hasMore,
       limit: safeLimit,
     };
+  }
+
+  /**
+   * Database-wide status counters within the authenticated user's Tenancy Scope.
+   * Independent of cursor pagination or active table filters.
+   */
+  async getScopedStats(user: AuthenticatedUser): Promise<{
+    total: number;
+    open: number;
+    inProgress: number;
+    reopened: number;
+    resolved: number;
+    rejected: number;
+  }> {
+    const scope = TenancyScoper.getTicketQueryScope(user);
+    const pipeline: any[] = [];
+    if (Object.keys(scope).length > 0) {
+      pipeline.push({ $match: scope });
+    }
+    pipeline.push({
+      $group: {
+        _id: '$status',
+        count: { $sum: 1 },
+      },
+    });
+
+    const rows: Array<{ _id: string | null; count: number }> =
+      await this.ticketmodel.aggregate(pipeline).exec();
+
+    const stats = {
+      total: 0,
+      open: 0,
+      inProgress: 0,
+      reopened: 0,
+      resolved: 0,
+      rejected: 0,
+    };
+
+    for (const row of rows) {
+      const count = Number(row.count) || 0;
+      stats.total += count;
+      switch (row._id) {
+        case TicketStatus.Open:
+        case 'مفتوحة':
+          stats.open += count;
+          break;
+        case TicketStatus.InProgress:
+          stats.inProgress += count;
+          break;
+        case TicketStatus.Reopened:
+          stats.reopened += count;
+          break;
+        case TicketStatus.Resolved:
+        case TicketStatus.Closed:
+          stats.resolved += count;
+          break;
+        case TicketStatus.Rejected:
+          stats.rejected += count;
+          break;
+        default:
+          break;
+      }
+    }
+
+    return stats;
   }
 
   // Admin: get all tickets for admin dashboard
@@ -740,20 +881,14 @@ export class TicketsService {
     if (!Types.ObjectId.isValid(id)) {
       throw new BadRequestException('معرف الشكوى غير صالح');
     }
-    const ticket = await this.ticketmodel
-      .findById(id)
-      .populate('branchId', 'name code')
-      .populate('routing.assignedBranchId', 'name code')
-      .populate('routing.assignedDepartmentId', 'name code')
-      .populate('resolution.resolvedBy', 'fullName email role')
-      .populate('reopenHistory.previousResolvedBy', 'fullName email role')
-      .exec();
+    const ticket = await this.applyAdminTicketPopulates(this.ticketmodel.findById(id)).exec();
 
     if (!ticket) {
       throw new NotFoundException('الشكوى غير موجودة');
     }
 
-    return ticket;
+    const [enriched] = await this.attachBranchDeans([ticket]);
+    return enriched;
   }
 
   // Admin: get all tickets for a specific branch

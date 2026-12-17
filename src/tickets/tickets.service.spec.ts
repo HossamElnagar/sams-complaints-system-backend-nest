@@ -69,6 +69,7 @@ describe('TicketsService', () => {
       find: vi.fn().mockReturnValue(mockQueryChain),
       findOne: vi.fn().mockReturnValue(mockFindOneChain),
       findById: vi.fn().mockReturnValue(mockFindByIdChain),
+      aggregate: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue([]) }),
     },
   );
 
@@ -78,6 +79,7 @@ describe('TicketsService', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    mockTicketInstance.ticketNumber = 'TCK-M3TEST123';
     mockTicketInstance.priority = TicketPriority.Medium;
     mockTicketInstance.status = TicketStatus.Open;
     mockTicketInstance.routing = { isEscalatedToPresident: false };
@@ -231,15 +233,22 @@ describe('TicketsService', () => {
     expect(resolved.resolution?.justification).toContain('تمت مراجعة كراسة الإجابة');
     expect(resolved.resolution?.resolvedBy?.toString()).toBe(staffUser.userId);
     expect(resolved.resolution?.confirmationDeadline).toBeInstanceOf(Date);
-    expect(mockTicketInstance.populate).toHaveBeenCalledWith(
-      'resolution.resolvedBy',
-      'fullName email role',
-    );
+    expect(mockTicketInstance.populate).toHaveBeenCalledWith({
+      path: 'resolution.resolvedBy',
+      select: 'fullName email role branchId',
+      populate: { path: 'branchId', select: 'name code' },
+    });
   });
 
   describe('Two-Step Closure, Student Verification & Reopen Cap', () => {
-    it('findOneByStudent masks student PII and lazily auto-closes expired confirmation windows', async () => {
+    it('findOneByStudent masks student PII, strips internal aiAnalysis, and lazily auto-closes expired confirmation windows', async () => {
       mockTicketInstance.status = TicketStatus.Resolved;
+      mockTicketInstance.aiAnalysis = {
+        summary: 'ملخص داخلي استشاري',
+        recommendedBranch: 'القاهرة',
+        recommendedDepartment: 'شؤون التعليم والطلاب',
+        confidence: 0.93,
+      };
       mockTicketInstance.resolution = {
         justification: 'تمت المعالجة بالكامل',
         resolvedAt: new Date(Date.now() - 80 * 60 * 60 * 1000),
@@ -252,6 +261,7 @@ describe('TicketsService', () => {
       expect(view.resolution?.closureType).toBe(ClosureType.AutoClosed);
       expect(view.studentPhone).toBeUndefined();
       expect(view.studentEmail).toBeUndefined();
+      expect(view.aiAnalysis).toBeUndefined();
       expect(view.verificationHints?.maskedPhone).not.toContain('5678');
       expect(view.verificationHints?.maskedEmail).toContain('a***@');
     });
@@ -514,6 +524,20 @@ describe('TicketsService', () => {
       );
     });
 
+    it('should query routing.isEscalatedToCentralHead when status is مصعدة مركزياً لتكرار الفتح', async () => {
+      mockExec.mockResolvedValueOnce([]);
+
+      await service.findScoped(centralHead, { status: 'مصعدة مركزياً لتكرار الفتح' });
+
+      expect(mockTicketModel.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          $and: expect.arrayContaining([
+            expect.objectContaining({ 'routing.isEscalatedToCentralHead': true }),
+          ]),
+        }),
+      );
+    });
+
     it('should escape regex special characters in search filter', async () => {
       mockExec.mockResolvedValueOnce([]);
 
@@ -540,6 +564,102 @@ describe('TicketsService', () => {
       const queryArg = mockTicketModel.find.mock.calls[0][0];
       const cursorCond = queryArg.$and.find((c: any) => Array.isArray(c.$or));
       expect(cursorCond.$or[0].createdAt).toHaveProperty('$gt');
+    });
+  });
+
+  describe('getScopedStats()', () => {
+    it('should aggregate database-wide counts across all statuses for CENTRAL_COMPLAINTS_HEAD', async () => {
+      mockTicketModel.aggregate.mockReturnValueOnce({
+        exec: vi.fn().mockResolvedValue([
+          { _id: TicketStatus.Open, count: 12 },
+          { _id: 'مفتوحة', count: 2 },
+          { _id: TicketStatus.InProgress, count: 18 },
+          { _id: TicketStatus.Reopened, count: 5 },
+          { _id: TicketStatus.Resolved, count: 7 },
+          { _id: TicketStatus.Closed, count: 11 },
+          { _id: TicketStatus.Rejected, count: 4 },
+        ]),
+      });
+
+      const centralHead: AuthenticatedUser = {
+        userId: new Types.ObjectId().toString(),
+        email: 'central.head@academy.edu',
+        role: AdminRole.CENTRAL_COMPLAINTS_HEAD,
+      };
+
+      const stats = await service.getScopedStats(centralHead);
+
+      expect(mockTicketModel.aggregate).toHaveBeenCalledWith([
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]);
+      expect(stats).toEqual({
+        total: 59,
+        open: 14,
+        inProgress: 18,
+        reopened: 5,
+        resolved: 18,
+        rejected: 4,
+      });
+    });
+
+    it('should scope aggregation by branchId for BRANCH_DEAN', async () => {
+      const branchId = new Types.ObjectId().toString();
+      mockTicketModel.aggregate.mockReturnValueOnce({
+        exec: vi.fn().mockResolvedValue([
+          { _id: TicketStatus.InProgress, count: 6 },
+          { _id: TicketStatus.Closed, count: 9 },
+        ]),
+      });
+
+      const branchDean: AuthenticatedUser = {
+        userId: new Types.ObjectId().toString(),
+        email: 'dean.cairo@academy.edu',
+        role: AdminRole.BRANCH_DEAN,
+        branchId,
+      };
+
+      const stats = await service.getScopedStats(branchDean);
+
+      expect(mockTicketModel.aggregate).toHaveBeenCalledWith([
+        { $match: { 'routing.assignedBranchId': new Types.ObjectId(branchId) } },
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]);
+      expect(stats).toEqual({
+        total: 15,
+        open: 0,
+        inProgress: 6,
+        reopened: 0,
+        resolved: 9,
+        rejected: 0,
+      });
+    });
+  });
+
+  describe('Admin ticket lookup helpers', () => {
+    it('findAll caps limit at 20 and sorts newest first', async () => {
+      mockExec.mockResolvedValueOnce([mockTicketInstance]);
+      const result = await service.findAll(100);
+      expect(mockLimit).toHaveBeenCalledWith(20);
+      expect(result).toHaveLength(1);
+    });
+
+    it('findOneById returns ticket for valid ObjectId and rejects invalid IDs', async () => {
+      await expect(service.findOneById('not-an-id')).rejects.toThrow(BadRequestException);
+
+      const validId = mockTicketInstance._id.toString();
+      mockFindByIdChain.exec.mockResolvedValueOnce(mockTicketInstance);
+      const found = await service.findOneById(validId);
+      expect(found.ticketNumber).toBe('TCK-M3TEST123');
+    });
+
+    it('findByBranch rejects null branch and queries by branch name or ObjectId', async () => {
+      await expect(service.findByBranch(null)).rejects.toThrow(ForbiddenException);
+
+      const branchObjId = new Types.ObjectId().toString();
+      mockExec.mockResolvedValueOnce([mockTicketInstance]);
+      const res = await service.findByBranch(branchObjId, 10);
+      expect(mockLimit).toHaveBeenCalledWith(10);
+      expect(res).toHaveLength(1);
     });
   });
 });

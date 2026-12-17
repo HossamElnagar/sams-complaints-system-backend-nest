@@ -85,6 +85,22 @@ export class TicketsController {
       { status, category, priority, search, sortBy, cursor, limit: limit !== undefined ? Number(limit): undefined });
   }
 
+  // 3B- Admin: Get database-wide ticket counters scoped by authenticated user's tenancy
+  // GET /tickets/admin/scoped-stats
+  @Get('admin/scoped-stats')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(
+    AdminRole.SUPER_ADMIN,
+    AdminRole.CENTRAL_COMPLAINTS_HEAD,
+    AdminRole.ACADEMY_PRESIDENT,
+    AdminRole.BRANCH_DEAN,
+    AdminRole.DEPARTMENT_STAFF,
+  )
+  async getScopedStats(@Req() req: any) {
+    const user: AuthenticatedUser = req.user;
+    return this.ticketsService.getScopedStats(user);
+  }
+
   // 4- Central Complaints Head: Dispatch or Escalate
   // PATCH /tickets/:id/dispatch
   @Patch(':id/dispatch')
