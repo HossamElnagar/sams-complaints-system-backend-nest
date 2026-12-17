@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Types } from 'mongoose';
+import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
 import * as crypto from 'crypto';
 
 export type TicketDocument = HydratedDocument<Ticket>;
@@ -53,13 +53,13 @@ export class AiAnalysis {
 
 @Schema({ _id: false })
 export class TicketRouting {
-  @Prop({ type: Types.ObjectId, ref: 'Branch', default: null })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Branch', default: null })
   assignedBranchId?: Types.ObjectId | null;
 
-  @Prop({ type: Types.ObjectId, ref: 'Department', default: null })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Department', default: null })
   assignedDepartmentId?: Types.ObjectId | null;
 
-  @Prop({ type: Types.ObjectId, ref: 'Admin', default: null })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Admin', default: null })
   dispatchedBy?: Types.ObjectId | null;
 
   @Prop({ type: Date, default: null })
@@ -81,12 +81,14 @@ export class TicketRouting {
   centralEscalatedAt?: Date | null;
 }
 
+export const TicketRoutingSchema = SchemaFactory.createForClass(TicketRouting);
+
 @Schema({ _id: false })
 export class TicketResolution {
   @Prop({ trim: true, type: String })
   justification?: string;
 
-  @Prop({ type: Types.ObjectId, ref: 'Admin', default: null })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Admin', default: null })
   resolvedBy?: Types.ObjectId | null;
 
   @Prop({ type: Date, default: null })
@@ -108,12 +110,14 @@ export class TicketResolution {
   studentFeedback?: string;
 }
 
+export const TicketResolutionSchema = SchemaFactory.createForClass(TicketResolution);
+
 @Schema({ _id: false })
 export class TicketReopenEntry {
   @Prop({ required: true, trim: true, maxLength: 1000, type: String })
   reason: string;
 
-  @Prop({ type: Types.ObjectId, ref: 'Admin', default: null })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Admin', default: null })
   previousResolvedBy?: Types.ObjectId | null;
 
   @Prop({ trim: true, type: String })
@@ -132,6 +136,8 @@ export class TicketReopenEntry {
   reopenedAt: Date;
 }
 
+export const TicketReopenEntrySchema = SchemaFactory.createForClass(TicketReopenEntry);
+
 @Schema({ _id: false })
 export class TicketTimelineEntry {
   @Prop({ required: true, trim: true, type: String })
@@ -140,12 +146,14 @@ export class TicketTimelineEntry {
   @Prop({ trim: true, type: String })
   note?: string;
 
-  @Prop({ type: Types.ObjectId, ref: 'Admin', default: null })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Admin', default: null })
   performedBy?: Types.ObjectId | null;
 
   @Prop({ default: Date.now, type: Date })
   timestamp: Date;
 }
+
+export const TicketTimelineEntrySchema = SchemaFactory.createForClass(TicketTimelineEntry);
 
 @Schema({ timestamps: true })
 export class Ticket {
@@ -198,7 +206,7 @@ export class Ticket {
   branch?: string;
 
   // New dynamic branch reference
-  @Prop({ type: Types.ObjectId, ref: 'Branch', required: false, index: true })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Branch', required: false, index: true })
   branchId?: Types.ObjectId;
 
   // Advisory AI Analysis subdocument
@@ -206,22 +214,22 @@ export class Ticket {
   aiAnalysis?: AiAnalysis;
 
   // Administrative Routing subdocument
-  @Prop({ type: TicketRouting, default: () => ({ isEscalatedToPresident: false }) })
+  @Prop({ type: TicketRoutingSchema, default: () => ({ isEscalatedToPresident: false }) })
   routing?: TicketRouting;
 
   // Staff Resolution subdocument
-  @Prop({ type: TicketResolution, default: () => ({}) })
+  @Prop({ type: TicketResolutionSchema, default: () => ({}) })
   resolution?: TicketResolution;
 
   // Student Reopen Audit Trail (Two-Step Closure + Reopen Cap)
   @Prop({ type: Number, default: 0, min: 0 })
   reopenCount: number;
 
-  @Prop({ type: [TicketReopenEntry], default: [] })
+  @Prop({ type: [TicketReopenEntrySchema], default: [] })
   reopenHistory: TicketReopenEntry[];
 
   // Lifecycle Timeline History
-  @Prop({ type: [TicketTimelineEntry], default: [] })
+  @Prop({ type: [TicketTimelineEntrySchema], default: [] })
   timeline: TicketTimelineEntry[];
 }
 
@@ -231,3 +239,5 @@ TicketSchema.index({ createdAt: -1, _id: -1 });
 TicketSchema.index({ 'routing.isEscalatedToPresident': 1, updatedAt: -1, _id: -1 });
 TicketSchema.index({ status: 1, 'resolution.confirmationDeadline': 1 });
 TicketSchema.index({ 'routing.isEscalatedToCentralHead': 1, updatedAt: -1 });
+TicketSchema.index({ 'routing.assignedBranchId': 1, createdAt: -1 });
+TicketSchema.index({ 'routing.assignedBranchId': 1, 'routing.assignedDepartmentId': 1, status: 1 });
