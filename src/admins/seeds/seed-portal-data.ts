@@ -906,6 +906,12 @@ const TICKET_SPECS: TicketSeedSpec[] = [
 ];
 
 async function seedPortalData() {
+  if (process.env.NODE_ENV?.trim().toLowerCase() === 'production') {
+    throw new Error(
+      'Refusing to run portal demo seeder in production environment (NODE_ENV=production).',
+    );
+  }
+
   const mongoUri =
     process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/sadat-ticketing-service';
   const seedPassword =
