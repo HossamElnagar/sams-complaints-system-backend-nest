@@ -5,6 +5,8 @@ on:
     branches:
       - main
       - 'feat/**'
+      - 'fix/**'
+      - 'chore/**'
   pull_request:
     branches:
       - main
@@ -24,12 +26,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -52,7 +54,7 @@ jobs:
       - name: Verify demo seeder is excluded from dist
         run: test ! -f dist/admins/seeds/seed-portal-data.js
 
-      - name: Check SonarQube configuration
+      - name: Check SonarCloud / SonarQube configuration
         id: sonar_check
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -64,12 +66,12 @@ jobs:
             echo "::notice::SONAR_TOKEN secret is not configured — skipping remote Sonar scan. Add SONAR_TOKEN (and optionally SONAR_HOST_URL for self-hosted SonarQube) in Repository Secrets to enable."
           fi
 
-      - name: Run SonarQube / SonarCloud Scan
+      - name: Run SonarCloud / SonarQube Scan
         if: steps.sonar_check.outputs.configured == 'true'
         uses: SonarSource/sonarqube-scan-action@v6
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL || 'https://sonarcloud.io' }}
 
   trivy-security-scan:
     name: Trivy Security Scan
@@ -77,7 +79,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Trivy Secret Scan (Blocking)
         uses: aquasecurity/trivy-action@v0.36.0
