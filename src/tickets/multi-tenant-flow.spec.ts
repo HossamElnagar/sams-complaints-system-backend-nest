@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { Types } from 'mongoose';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { TicketsService } from './tickets.service.js';
-import { TicketStatus } from './schemas/ticket.schema.js';
+import { TicketPriority, TicketStatus } from './schemas/ticket.schema.js';
 import { AiModelType, TaskProcessingStatus } from '../outbox/enums/outbox.enums.js';
 import { AdminRole } from '../admins/enums/admin-role.enum.js';
 import { TenancyScoper, AuthenticatedUser } from '../common/scopers/tenancy.scoper.js';
@@ -67,6 +67,8 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
       aiAnalysis: data.aiAnalysis || null,
       timeline: data.timeline || [],
       resolution: data.resolution || {},
+      reopenCount: data.reopenCount ?? 0,
+      reopenHistory: data.reopenHistory || [],
       createdAt: data.createdAt || new Date(Date.now() - 3600000 * 24),
       updatedAt: data.updatedAt || new Date(),
     };
@@ -137,7 +139,18 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
     static countDocuments(filter: any = {}) {
       let count = mockDbTickets.length;
       if (filter && Object.keys(filter).length > 0) {
-        if (filter.status) {
+        if (filter.$or) {
+          count = mockDbTickets.filter(
+            (t) =>
+              t.status === TicketStatus.Resolved ||
+              t.status === TicketStatus.Closed ||
+              (t.reopenCount ?? 0) > 0,
+          ).length;
+        } else if (filter.reopenCount?.$gt !== undefined) {
+          count = mockDbTickets.filter((t) => (t.reopenCount ?? 0) > filter.reopenCount.$gt).length;
+        } else if (filter['routing.isEscalatedToCentralHead']) {
+          count = mockDbTickets.filter((t) => t.routing?.isEscalatedToCentralHead).length;
+        } else if (filter.status) {
           if (Array.isArray(filter.status?.$in)) {
             count = mockDbTickets.filter((t) => filter.status.$in.includes(t.status)).length;
           } else {
@@ -155,11 +168,32 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
     static aggregate(pipeline: any[]) {
       let resultData: any[] = [];
       const hasAvg = pipeline.some((p) => p.$group && p.$group.avgHours);
+      const hasAvgRating = pipeline.some((p) => p.$group && p.$group.avgRating);
+      const hasSlaOverview = pipeline.some((p) => p.$group && p.$group.overdueTickets);
       if (hasAvg) {
         resultData = [{ _id: null, avgHours: 18.5 }];
-      } else if (pipeline.some((p) => p.$group && p.$group._id === '$branchId')) {
+      } else if (hasAvgRating) {
+        resultData = [{ _id: null, avgRating: 5, ratedCount: 1 }];
+      } else if (hasSlaOverview) {
+        resultData = [{ _id: null, overdueTickets: 0, withinSlaCount: 1, resolvedWithTsCount: 1 }];
+      } else if (pipeline.some((p) => p.$group && p.$group.everReopened)) {
         resultData = [
-          { _id: branchCairoId, total: 2, resolved: 1, inProgress: 1, escalated: 0 },
+          {
+            _id: branchCairoId,
+            total: 2,
+            resolved: 1,
+            closed: 0,
+            inProgress: 1,
+            reopened: 0,
+            rejected: 0,
+            overdueCount: 0,
+            everReopened: 0,
+            everResolved: 1,
+            escalated: 0,
+            responseHoursSum: 12,
+            resolvedWithTsCount: 1,
+            withinSlaCount: 1,
+          },
         ];
       } else if (pipeline.some((p) => p.$group && p.$group._id === '$category')) {
         resultData = [
@@ -247,7 +281,7 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
       subject: 'طلب إعادة تصحيح امتحان إدارة الأعمال',
       description: 'أرجو التكرم بمراجعة رصد درجات امتحان الفصل الدراسي الأول في مادة إدارة الأعمال',
       category: 'أكاديمي',
-      priority: 'متوسطة',
+      priority: TicketPriority.Urgent,
     };
 
     const created = await ticketsService.create(intakeDto as any);
@@ -255,6 +289,7 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
     expect(created).toBeDefined();
     expect(created.ticketNumber).toBeDefined();
     expect(created.status).toBe(TicketStatus.Open);
+    expect(created.priority).toBe(TicketPriority.Medium);
     expect(mockOutboxService.persistTicketWithJobs).toHaveBeenCalledTimes(1);
 
     // Verify outbox entries
@@ -311,14 +346,16 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
     const dispatchDto = {
       assignedBranchId: branchCairoId.toHexString(),
       assignedDepartmentId: deptStudentAffairsId.toHexString(),
+      priority: TicketPriority.High,
       dispatchNote: 'تم فحص توصية الذكاء الاصطناعي والتوجيه لشؤون الطلاب للبت',
       isEscalatedToPresident: false,
     };
 
     const dispatched = await ticketsService.dispatch(ticket._id.toString(), dispatchDto as any, centralComplaintsHead);
     expect(dispatched.status).toBe(TicketStatus.InProgress);
-    expect(dispatched.routing.assignedBranchId.toString()).toBe(branchCairoId.toHexString());
-    expect(dispatched.routing.assignedDepartmentId.toString()).toBe(deptStudentAffairsId.toHexString());
+    expect(dispatched.priority).toBe(TicketPriority.High);
+    expect(dispatched.routing?.assignedBranchId?.toString()).toBe(branchCairoId.toHexString());
+    expect(dispatched.routing?.assignedDepartmentId?.toString()).toBe(deptStudentAffairsId.toHexString());
     expect(dispatched.timeline.length).toBeGreaterThan(0);
     expect(dispatched.timeline[0].action).toBe('توجيه الشكوى للفرع المختص');
 
@@ -332,12 +369,14 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
     const escalateDto = {
       isEscalatedToPresident: true,
       escalationReason: 'حالة سيادية استثنائية تتطلب قرار معالي رئيس الأكاديمية',
+      priority: TicketPriority.Urgent,
       dispatchNote: 'تم الإحالة إلى مكتب رئيس الأكاديمية للبت النهائي',
     };
 
     const escalated = await ticketsService.dispatch(sovereignTicket._id.toString(), escalateDto as any, centralComplaintsHead);
     expect(escalated.status).toBe(TicketStatus.InProgress);
-    expect(escalated.routing.isEscalatedToPresident).toBe(true);
+    expect(escalated.priority).toBe(TicketPriority.Urgent);
+    expect(escalated.routing?.isEscalatedToPresident).toBe(true);
     expect(escalated.timeline.some((t: any) => t.action === 'تصعيد الشكوى لرئيس الأكاديمية')).toBe(true);
   });
 
@@ -358,7 +397,8 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
 
     // Tenancy Scoping verification via TenancyScoper
     const alexScope = TenancyScoper.getTicketQueryScope(alexStaffUser);
-    expect(alexScope.$or).toBeDefined();
+    expect(alexScope['routing.assignedBranchId']).toBeDefined();
+    expect(alexScope['routing.assignedDepartmentId']).toBeDefined();
 
     // Verify Alex staff cannot resolve Cairo ticket
     expect(() => TenancyScoper.assertCanResolve(alexStaffUser, cairoTicket)).toThrow(ForbiddenException);
@@ -387,9 +427,9 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
     );
 
     expect(resolvedTicket.status).toBe(TicketStatus.Resolved);
-    expect(resolvedTicket.resolution.resolvedBy.toString()).toBe(cairoStaffUser.userId);
-    expect(resolvedTicket.resolution.justification).toBe(validResolveDto.justification);
-    expect(resolvedTicket.resolution.resolvedAt).toBeDefined();
+    expect(resolvedTicket.resolution?.resolvedBy?.toString()).toBe(cairoStaffUser.userId);
+    expect(resolvedTicket.resolution?.justification).toBe(validResolveDto.justification);
+    expect(resolvedTicket.resolution?.resolvedAt).toBeDefined();
 
     // Sovereign Resolution by Academy President on Escalated Ticket
     const escalatedTicket = createMockTicketDoc({
@@ -414,7 +454,7 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
     );
 
     expect(presidentResolved.status).toBe(TicketStatus.Resolved);
-    expect(presidentResolved.resolution.resolvedBy.toString()).toBe(academyPresidentUser.userId);
+    expect(presidentResolved.resolution?.resolvedBy?.toString()).toBe(academyPresidentUser.userId);
   });
 
   it('Phase 5: Executive BI Aggregation and UTF-8 BOM CSV Export reflect nationwide metrics', async () => {
@@ -444,9 +484,11 @@ describe('Milestone 5: Multi-Tenant E2E Integration Workflow', () => {
     expect(categoryBreakdown[0].category).toBe('أكاديمي');
 
     // 4. Presidential Escalation Queue
-    const escalations = await analyticsService.getRecentEscalations(10);
-    expect(escalations).toHaveLength(1);
-    expect(escalations[0].routing.isEscalatedToPresident).toBe(true);
+    const escalations = await analyticsService.getRecentEscalations(20);
+    expect(escalations.items).toHaveLength(1);
+    expect(escalations.items[0]?.routing?.isEscalatedToPresident).toBe(true);
+    expect(escalations.hasMore).toBe(false);
+    expect(escalations.nextCursor).toBeNull();
 
     // 5. UTF-8 BOM CSV Export
     const csvContent = await analyticsService.generateCsvReport();

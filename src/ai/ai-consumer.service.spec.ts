@@ -17,7 +17,11 @@ describe('AiConsumerService', () => {
   };
 
   const mockAiBridgeService = {
-    summarize: vi.fn().mockResolvedValue({ summary: 'موجز الشكوى التجريبي' }),
+    summarize: vi.fn().mockResolvedValue({
+      summary: 'موجز الشكوى التجريبي',
+      original_text: 'تفاصيل الشكوى الأكاديمية للطالب',
+      status: 'success',
+    }),
     classifyRoute: vi.fn().mockResolvedValue({
       recommendedBranch: 'الاسكندرية',
       recommendedDepartment: 'شؤون التعليم والطلاب',
@@ -39,9 +43,9 @@ describe('AiConsumerService', () => {
     description: 'تفاصيل الشكوى الأكاديمية للطالب',
     category: 'أكاديمي',
     status: TicketStatus.Open,
-    aiAnalysis: {},
-    routing: { isEscalatedToPresident: false },
-    timeline: [],
+    aiAnalysis: {} as Record<string, any>,
+    routing: { isEscalatedToPresident: false } as Record<string, any>,
+    timeline: [] as Array<Record<string, any>>,
     save: vi.fn().mockResolvedValue(true),
   });
 
@@ -81,7 +85,9 @@ describe('AiConsumerService', () => {
 
     await service.processJob(job, 'lock_token_1');
 
-    expect(mockAiBridgeService.summarize).toHaveBeenCalled();
+    expect(mockAiBridgeService.summarize).toHaveBeenCalledWith({
+      complaint_text: fakeTicket.description,
+    });
     expect(fakeTicket.aiAnalysis.summary).toBe('موجز الشكوى التجريبي');
     expect(fakeTicket.status).toBe(TicketStatus.Open); // Advisory AI invariance
     expect(fakeTicket.save).toHaveBeenCalled();

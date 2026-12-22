@@ -1,5 +1,5 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { HydratedDocument, Types } from 'mongoose';
+import { HydratedDocument, Schema as MongooseSchema, Types } from 'mongoose';
 import { AdminRole } from '../enums/admin-role.enum.js';
 
 export type AdminDocument = HydratedDocument<Admin>;
@@ -35,10 +35,10 @@ export class Admin {
   @Prop({ required: true, enum: AdminRole, default: AdminRole.DEPARTMENT_STAFF, type: String })
   role: AdminRole;
 
-  @Prop({ type: Types.ObjectId, ref: 'Branch', default: null })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Branch', default: null })
   branchId?: Types.ObjectId | null;
 
-  @Prop({ type: Types.ObjectId, ref: 'Department', default: null })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Department', default: null })
   departmentId?: Types.ObjectId | null;
 
   @Prop({ default: true, type: Boolean })

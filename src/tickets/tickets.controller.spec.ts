@@ -1,9 +1,15 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Types } from 'mongoose';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { TicketsController } from './tickets.controller.js';
 import { TicketsService } from './tickets.service.js';
-import { TicketStatus } from './schemas/ticket.schema.js';
+import { TicketPriority, TicketStatus } from './schemas/ticket.schema.js';
+import { CreateTicketDto } from './dto/create-ticket.dto.js';
+import { DispatchTicketDto } from './dto/dispatch-ticket.dto.js';
+import { ConfirmResolutionDto } from './dto/confirm-resolution.dto.js';
+import { ReopenTicketDto } from './dto/reopen-ticket.dto.js';
 import { AdminRole } from '../admins/enums/admin-role.enum.js';
 import { AuthenticatedUser } from '../common/scopers/tenancy.scoper.js';
 
@@ -30,10 +36,13 @@ describe('TicketsController', () => {
   const mockTicketsService = {
     create: vi.fn(),
     findOneByStudent: vi.fn(),
+    confirmResolution: vi.fn(),
+    reopenTicket: vi.fn(),
     findAll: vi.fn(),
     findByBranch: vi.fn(),
     findOneById: vi.fn(),
     findScoped: vi.fn(),
+    getScopedStats: vi.fn(),
     dispatch: vi.fn(),
     resolve: vi.fn(),
   };
@@ -80,19 +89,31 @@ describe('TicketsController', () => {
 
       const result = await controller.create({
         studentName: 'محمد أحمد',
-        studentId: '123456789012345',
         studentEmail: 'student@academy.edu',
-        studentPhone: '01012345678',
-        title: 'موضوع الشكوى',
+        studentPhone: '+201012345678',
+        subject: 'موضوع الشكوى',
         description: 'تفاصيل الشكوى',
         category: 'أكاديمي',
-        priority: 'عادي',
       } as any);
 
       expect(ticketsService.create).toHaveBeenCalledOnce();
       expect(result.message).toContain('تم إنشاء الشكوى');
       expect(result.ticketNumber).toBe('TCK-CTRL001');
       expect(result.status).toBe(TicketStatus.Open);
+    });
+
+    it('CreateTicketDto should reject student-supplied priority under forbidNonWhitelisted validation', async () => {
+      const dto = plainToInstance(CreateTicketDto, {
+        studentName: 'محمد أحمد علي',
+        studentEmail: 'student@academy.edu',
+        studentPhone: '+201012345678',
+        subject: 'موضوع الشكوى الاختبارية',
+        description: 'تفاصيل الشكوى الاختبارية الكاملة',
+        priority: TicketPriority.Urgent,
+      });
+
+      const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
+      expect(errors.some((err) => err.property === 'priority')).toBe(true);
     });
   });
 
@@ -114,40 +135,187 @@ describe('TicketsController', () => {
   });
 
   // ─────────────────────────────────────────────────────────────────────────
-  describe('GET /tickets/admin/scoped (findScoped)', () => {
-    it('should return scoped tickets for the authenticated user', async () => {
-      mockTicketsService.findScoped.mockResolvedValue([mockTicket]);
-      const req = makeCentralHeadReq();
+  describe('POST /tickets/track/confirm & /tickets/track/reopen', () => {
+    it('confirmResolution delegates to service and validates 1-5 rating DTO', async () => {
+      mockTicketsService.confirmResolution.mockResolvedValue({
+        message: 'تم إغلاق الشكوى نهائياً',
+        ticket: { ...mockTicket, status: TicketStatus.Closed },
+      });
 
-      const result = await controller.findScoped(req as any, undefined, undefined);
-      expect(ticketsService.findScoped).toHaveBeenCalledWith(req.user, { status: undefined, category: undefined });
-      expect(result).toHaveLength(1);
+      const dto = plainToInstance(ConfirmResolutionDto, {
+        ticketNumber: 'TCK-CTRL001',
+        verification: '5678',
+        rating: 5,
+      });
+      expect(await validate(dto, { whitelist: true, forbidNonWhitelisted: true })).toHaveLength(0);
+
+      const invalidRatingDto = plainToInstance(ConfirmResolutionDto, {
+        ticketNumber: 'TCK-CTRL001',
+        verification: '5678',
+        rating: 7,
+      });
+      const ratingErrors = await validate(invalidRatingDto);
+      expect(ratingErrors.some((e) => e.property === 'rating')).toBe(true);
+
+      const res = await controller.confirmResolution(dto);
+      expect(ticketsService.confirmResolution).toHaveBeenCalledWith(dto);
+      expect(res.ticket.status).toBe(TicketStatus.Closed);
     });
 
-    it('should pass status filter to service when provided', async () => {
-      mockTicketsService.findScoped.mockResolvedValue([]);
-      const req = makeStaffReq();
+    it('reopenTicket delegates to service and enforces 15-char minimum reason DTO', async () => {
+      mockTicketsService.reopenTicket.mockResolvedValue({
+        message: 'تمت إعادة فتح الشكوى',
+        escalatedToCentralHead: false,
+        reopenCount: 1,
+        ticket: { ...mockTicket, status: TicketStatus.Reopened },
+      });
 
-      await controller.findScoped(req as any, 'مفتوحة', undefined);
-      expect(ticketsService.findScoped).toHaveBeenCalledWith(req.user, { status: 'مفتوحة', category: undefined });
+      const shortDto = plainToInstance(ReopenTicketDto, {
+        ticketNumber: 'TCK-CTRL001',
+        verification: '5678',
+        reason: 'لم تحل',
+      });
+      const shortErrors = await validate(shortDto);
+      expect(shortErrors.some((e) => e.property === 'reason')).toBe(true);
+
+      const validDto = plainToInstance(ReopenTicketDto, {
+        ticketNumber: 'TCK-CTRL001',
+        verification: '5678',
+        reason: 'المشكلة ما زالت قائمة ولم يتغير شيء في السجل الأكاديمي',
+      });
+      expect(await validate(validDto, { whitelist: true, forbidNonWhitelisted: true })).toHaveLength(0);
+
+      const res = await controller.reopenTicket(validDto);
+      expect(ticketsService.reopenTicket).toHaveBeenCalledWith(validDto);
+      expect(res.reopenCount).toBe(1);
+    });
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────
+  describe('GET /tickets/admin/scoped-stats (getScopedStats)', () => {
+    it('should return database-wide scoped status counts for the authenticated user', async () => {
+      const mockStats = {
+        total: 59,
+        open: 10,
+        inProgress: 20,
+        reopened: 5,
+        resolved: 20,
+        rejected: 4,
+      };
+      mockTicketsService.getScopedStats.mockResolvedValue(mockStats);
+      const req = makeCentralHeadReq();
+
+      const result = await controller.getScopedStats(req as any);
+      expect(ticketsService.getScopedStats).toHaveBeenCalledWith(req.user);
+      expect(result).toEqual(mockStats);
+    });
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────
+  describe('GET /tickets/admin/scoped (findScoped)', () => {
+    it('should return paginated scoped tickets for the authenticated user', async () => {
+      mockTicketsService.findScoped.mockResolvedValue({
+        items: [mockTicket],
+        nextCursor: null,
+        hasMore: false,
+        limit: 20,
+      });
+      const req = makeCentralHeadReq();
+
+      const result = await controller.findScoped(
+        req as any,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      );
+      expect(ticketsService.findScoped).toHaveBeenCalledWith(req.user, {
+        status: undefined,
+        category: undefined,
+        priority: undefined,
+        search: undefined,
+        sortBy: undefined,
+        cursor: undefined,
+        limit: undefined,
+      });
+      expect(result.items).toHaveLength(1);
+      expect(result.limit).toBe(20);
+      expect(result.hasMore).toBe(false);
+    });
+
+    it('should pass status, category, priority, search, sortBy, cursor, and numeric limit filters to service', async () => {
+      mockTicketsService.findScoped.mockResolvedValue({
+        items: [],
+        nextCursor: null,
+        hasMore: false,
+        limit: 5,
+      });
+      const req = makeStaffReq();
+      const cursor = '2026-11-30T10:00:00.000Z|674a1b2c3d4e5f6789012345';
+
+      await controller.findScoped(
+        req as any,
+        'مفتوحة',
+        'أكاديمي',
+        'عاجل',
+        'TCK-10',
+        'oldest',
+        cursor,
+        5,
+      );
+      expect(ticketsService.findScoped).toHaveBeenCalledWith(req.user, {
+        status: 'مفتوحة',
+        category: 'أكاديمي',
+        priority: 'عاجل',
+        search: 'TCK-10',
+        sortBy: 'oldest',
+        cursor,
+        limit: 5,
+      });
     });
   });
 
   // ─────────────────────────────────────────────────────────────────────────
   describe('PATCH /tickets/:id/dispatch (dispatch)', () => {
-    it('should dispatch a ticket to a branch and return success message', async () => {
-      const dispatchedTicket = { ...mockTicket, status: TicketStatus.InProgress };
+    it('should dispatch a ticket to a branch with official priority and return success message', async () => {
+      const dispatchedTicket = {
+        ...mockTicket,
+        status: TicketStatus.InProgress,
+        priority: TicketPriority.Urgent,
+      };
       mockTicketsService.dispatch.mockResolvedValue(dispatchedTicket);
       const req = makeCentralHeadReq();
 
       const dto = {
         assignedBranchId: branchId.toString(),
         assignedDepartmentId: deptId.toString(),
+        priority: TicketPriority.Urgent,
       } as any;
 
       const result = await controller.dispatch(ticketId.toString(), dto, req as any);
       expect(ticketsService.dispatch).toHaveBeenCalledWith(ticketId.toString(), dto, req.user);
       expect(result.message).toContain('تم توجيه الشكوى');
+    });
+
+    it('DispatchTicketDto should accept valid official priority and reject invalid values', async () => {
+      const validDto = plainToInstance(DispatchTicketDto, {
+        assignedBranchId: branchId.toString(),
+        assignedDepartmentId: deptId.toString(),
+        priority: TicketPriority.High,
+      });
+      const validErrors = await validate(validDto, { whitelist: true, forbidNonWhitelisted: true });
+      expect(validErrors).toHaveLength(0);
+
+      const invalidDto = plainToInstance(DispatchTicketDto, {
+        assignedBranchId: branchId.toString(),
+        assignedDepartmentId: deptId.toString(),
+        priority: 'أولوية غير موجودة',
+      });
+      const invalidErrors = await validate(invalidDto, { whitelist: true, forbidNonWhitelisted: true });
+      expect(invalidErrors.some((err) => err.property === 'priority')).toBe(true);
     });
 
     it('should return escalation success message when isEscalatedToPresident=true', async () => {

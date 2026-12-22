@@ -1,5 +1,5 @@
 import { IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString, IsPhoneNumber, MinLength } from 'class-validator';
-import { TicketCategory, TicketPriority } from '../schemas/ticket.schema.js';
+import { TicketCategory } from '../schemas/ticket.schema.js';
 
 export class CreateTicketDto {
   @IsString({ message: 'اسم الطالب يجب أن يكون نصاً' })
@@ -29,10 +29,6 @@ export class CreateTicketDto {
   @IsOptional()
   @IsEnum(TicketCategory, { message: 'تصنيف الشكوى غير صالح' })
   category?: TicketCategory;
-
-  @IsOptional()
-  @IsEnum(TicketPriority, { message: 'أولوية الشكوى غير صالحة' })
-  priority?: TicketPriority;
 
   @IsOptional()
   @IsString({ message: 'الفرع يجب أن يكون نصاً' })

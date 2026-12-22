@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getModelToken } from '@nestjs/mongoose';
 import { JwtService } from '@nestjs/jwt';
-import { UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { AuthService } from './auth.service.js';
 import { Admin } from '../admins/schemas/admin.schema.js';
 import { RevokedToken } from './schemas/revoked-token.schema.js';
@@ -23,6 +23,7 @@ describe('AuthService', () => {
 
   const mockAdminModel = {
     findOne: vi.fn(),
+    findById: vi.fn(),
   };
 
   const mockRevokedTokenModel = {
@@ -124,5 +125,65 @@ describe('AuthService', () => {
 
     const isRevoked = await service.isTokenRevoked('some.token');
     expect(isRevoked).toBe(true);
+  });
+
+  describe('changePassword', () => {
+    it('should successfully change password if current password matches and new password is valid', async () => {
+      const oldHashed = await service.hashPassword('OldSecret123');
+      const saveMock = vi.fn().mockResolvedValue(true);
+      const adminDoc = {
+        ...mockAdmin,
+        passwordHash: oldHashed,
+        save: saveMock,
+      };
+
+      mockAdminModel.findById.mockReturnValue({
+        select: vi.fn().mockResolvedValue(adminDoc),
+      });
+
+      const res = await service.changePassword('507f1f77bcf86cd799439011', {
+        currentPassword: 'OldSecret123',
+        newPassword: 'NewSecret456!',
+      });
+
+      expect(res.message).toBe('تم تغيير كلمة المرور بنجاح');
+      expect(saveMock).toHaveBeenCalledOnce();
+      expect(adminDoc.passwordHash).not.toBe(oldHashed);
+      expect(adminDoc.passwordHash.startsWith('$2')).toBe(true);
+    });
+
+    it('should reject if current password does not match', async () => {
+      const oldHashed = await service.hashPassword('OldSecret123');
+      mockAdminModel.findById.mockReturnValue({
+        select: vi.fn().mockResolvedValue({
+          ...mockAdmin,
+          passwordHash: oldHashed,
+        }),
+      });
+
+      await expect(
+        service.changePassword('507f1f77bcf86cd799439011', {
+          currentPassword: 'WrongPassword',
+          newPassword: 'NewSecret456!',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should reject if new password is identical to current password', async () => {
+      const oldHashed = await service.hashPassword('SameSecret123');
+      mockAdminModel.findById.mockReturnValue({
+        select: vi.fn().mockResolvedValue({
+          ...mockAdmin,
+          passwordHash: oldHashed,
+        }),
+      });
+
+      await expect(
+        service.changePassword('507f1f77bcf86cd799439011', {
+          currentPassword: 'SameSecret123',
+          newPassword: 'SameSecret123',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
   });
 });

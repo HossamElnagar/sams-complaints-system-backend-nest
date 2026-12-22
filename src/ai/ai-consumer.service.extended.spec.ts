@@ -120,6 +120,8 @@ describe('AiConsumerService (Extended)', () => {
       mockTicketModel.findById.mockReturnValue({ exec: vi.fn().mockResolvedValue(ticket) });
       mockAiBridgeService.summarize.mockResolvedValue({
         summary: 'ملخص استشاري تلقائي لمضمون الشكوى',
+        original_text: ticket.description,
+        status: 'success',
       });
 
       const fakeJob = { _id: jobId, ticketId, modelType: AiModelType.SUMMARIZE };
@@ -127,9 +129,7 @@ describe('AiConsumerService (Extended)', () => {
       await service.processJob(fakeJob, lockToken);
 
       expect(mockAiBridgeService.summarize).toHaveBeenCalledWith({
-        ticketId: ticket._id.toString(),
-        subject: ticket.subject,
-        description: ticket.description,
+        complaint_text: ticket.description,
       });
 
       // Advisory AI invariance: status must remain Open

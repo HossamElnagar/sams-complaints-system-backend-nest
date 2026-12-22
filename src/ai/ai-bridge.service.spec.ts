@@ -8,6 +8,7 @@ describe('AiBridgeService', () => {
   const mockConfigService = {
     get: vi.fn((key: string) => {
       if (key === 'AI_SERVICE_MOCK') return 'true';
+      if (key === 'AI_CLASSIFY_MOCK') return 'true';
       if (key === 'AI_SUMMARIZE_URL') return 'http://127.0.0.1:8001/summarize';
       if (key === 'AI_CLASSIFY_ROUTE_URL') return 'http://127.0.0.1:8002/classify-route';
       return null;
@@ -15,6 +16,7 @@ describe('AiBridgeService', () => {
   };
 
   beforeEach(async () => {
+    vi.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AiBridgeService,
@@ -28,19 +30,39 @@ describe('AiBridgeService', () => {
     service = module.get<AiBridgeService>(AiBridgeService);
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('should be defined', () => {
     expect(service).toBeDefined();
   });
 
-  it('should generate Arabic summary in mock mode', async () => {
+  it('should call summarize endpoint with complaint_text and return Arabic summary', async () => {
+    const complaintText = 'أود الاستفسار عن سبب تأخر إعلان نتيجة أعمال السنة لمادة الإحصاء بالفرع';
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: vi.fn().mockResolvedValue({
+        summary: 'استفسار عن تأخر إعلان نتيجة أعمال السنة لمادة الإحصاء',
+        original_text: complaintText,
+        status: 'success',
+      }),
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
     const res = await service.summarize({
-      ticketId: '123',
-      subject: 'تأخير في رصد درجات مادة الإحصاء',
-      description: 'أود الاستفسار عن سبب تأخر إعلان نتيجة أعمال السنة لمادة الإحصاء بالفرع',
+      complaint_text: complaintText,
     });
 
+    expect(mockFetch).toHaveBeenCalledWith(
+      'http://127.0.0.1:8001/summarize',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ complaint_text: complaintText }),
+      }),
+    );
     expect(res.summary).toBeDefined();
-    expect(res.summary).toContain('تأخير في رصد درجات مادة الإحصاء');
+    expect(res.summary).toContain('مادة الإحصاء');
   });
 
   it('should generate classification and routing with confidence score in mock mode', async () => {
