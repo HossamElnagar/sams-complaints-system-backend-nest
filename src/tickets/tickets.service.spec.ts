@@ -22,6 +22,7 @@ describe('TicketsService', () => {
     category: 'أكاديمي',
     priority: TicketPriority.Medium,
     status: TicketStatus.Open,
+    aiAnalysis: undefined as any,
     routing: { isEscalatedToPresident: false } as any,
     timeline: [] as any[],
     resolution: {} as any,
@@ -82,6 +83,7 @@ describe('TicketsService', () => {
     mockTicketInstance.ticketNumber = 'TCK-M3TEST123';
     mockTicketInstance.priority = TicketPriority.Medium;
     mockTicketInstance.status = TicketStatus.Open;
+    mockTicketInstance.aiAnalysis = undefined;
     mockTicketInstance.routing = { isEscalatedToPresident: false };
     mockTicketInstance.resolution = {};
     mockTicketInstance.reopenCount = 0;
